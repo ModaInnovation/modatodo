@@ -1,7 +1,9 @@
 import AppKit
 import ModaAppCore
 import ModaDesign
+import ModaDiagnostics
 import ModaHotKey
+import ModaUpdate
 import SwiftUI
 
 enum Shortcut: String, CaseIterable, HotKeyAction {
@@ -23,6 +25,17 @@ final class Workspace {
     var editing: Todo?
     var deleting: Todo?
     var searchRequest = 0
+    var settingsPage: SettingsPage = .general
+
+    var updateBlocker: String? {
+        if editing != nil {
+            return tr("请先保存或取消正在编辑的待办。", "Save or cancel the task you’re editing first.")
+        }
+        if !draft.isEmpty {
+            return tr("请先添加待办或清空快速记录。", "Add the task or clear your draft first.")
+        }
+        return nil
+    }
 
     func select(_ lane: Lane, project: String = "") {
         self.lane = lane
@@ -37,6 +50,9 @@ final class Workspace {
 final class Controller: NSObject, NSApplicationDelegate {
     let workspace = Workspace()
     let hotKeys = HotKeyCenter<Shortcut>()
+    let diagnostics = TodoDiagnostics()
+    lazy var ecosystem = TodoProduct.ecosystem()
+    private var exporting = false
     private(set) var board: Board!
     private lazy var status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
@@ -71,19 +87,24 @@ final class Controller: NSObject, NSApplicationDelegate {
         return strip
     }()
     private lazy var settings = ModaSettingsWindow(
-        title: tr("设置", "Settings"), tabCount: 2,
+        title: tr("设置", "Settings"), tabCount: SettingsPage.allCases.count,
         isShortcutRecording: { self.hotKeys.editing != nil },
-        onWillClose: { self.hotKeys.cancelRecording() }
+        onSelectTabIndex: { self.workspace.settingsPage = SettingsPage.allCases[$0] },
+        onWillClose: {
+            self.hotKeys.cancelRecording()
+            self.diagnostics.hide(.settings)
+        }
     ) { Preferences(app: self) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let launch = AppLaunch.current()
         Task {
             guard await launch.claimInstanceAsync() else { NSApp.terminate(nil); return }
-            let id = Bundle.main.bundleIdentifier ?? "com.modainnovation.modatodo"
+            diagnostics.start()
+            let id = Bundle.main.bundleIdentifier ?? TodoProduct.app.bundleID
             let file = URL.applicationSupportDirectory.appending(path: id).appending(path: "tasks.json")
             do {
-                board = try Board(file: file)
+                board = try Board(file: file, diagnostics: diagnostics)
             } catch {
                 let alert = NSAlert(error: error)
                 alert.messageText = tr("无法打开待办清单", "Could not open your tasks")
@@ -98,6 +119,11 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func configure() {
         installMenu()
+        let updates = UpdateCenter.shared
+        updates.updateBlocker = { [weak self] in self?.workspace.updateBlocker }
+        updates.onEvent = diagnostics.update
+        updates.start()
+        ecosystem.refresh(allowsRemoteCatalog: false)
         if let button = status.button {
             let url = Bundle.main.url(forResource: "modaTodo-menu", withExtension: "svg")
             let icon = url.flatMap(NSImage.init(contentsOf:))
@@ -110,9 +136,18 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         board.onChange = { [weak self] in self?.updateStatus() }
         updateStatus()
-        hotKeys.perform = { [weak self] _ in self?.showPanel() }
+        hotKeys.perform = { [weak self] _ in
+            self?.diagnostics.center.info(category: "shortcut", event: "capture")
+            self?.showPanel()
+        }
+        hotKeys.onFailure = { [weak self] _, _, _ in
+            self?.diagnostics.center.error(category: "shortcut", event: "registration_failed")
+        }
         hotKeys.start()
+        panel.onDismiss = { [weak self] in self?.diagnostics.hide(.capture) }
+        strip.onDismiss = { [weak self] in self?.diagnostics.hide(.strip) }
         let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(mainClosed), name: NSWindow.willCloseNotification, object: window)
         center.addObserver(self, selector: #selector(hidePanel), name: NSWindow.didBecomeKeyNotification, object: window)
         center.addObserver(self, selector: #selector(installMenu), name: ModaLocale.changedNotification, object: nil)
         for name in [Notification.Name.NSCalendarDayChanged, NSApplication.didBecomeActiveNotification,
@@ -128,8 +163,52 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     @objc private func refresh() { board.refresh() }
 
+    @objc private func mainClosed() { diagnostics.hide(.main) }
+
     @objc private func installMenu() {
-        ModaAppMenuBuilder(appName: "modaTodo", onSettings: showSettings, onHelp: showSettings).install()
+        ModaAppMenuBuilder(
+            appName: "modaTodo", onCheckForUpdates: {
+                self.showUpdates()
+                UpdateCenter.shared.check()
+            },
+            onSettings: showSettings, onHelp: showSettings,
+            helpMenuItems: [.item(tr("导出诊断包…", "Export Diagnostics…"), action: exportDiagnostics)]
+        ).install()
+    }
+
+    func diagnosticSections() -> [DiagnosticSection] {
+        diagnostics.sections(taskCount: board.items.count,
+                             shortcutActive: hotKeys.bindings[.capture] != nil && !hotKeys.failed.contains(.capture))
+    }
+
+    private func exportDiagnostics() {
+        guard !exporting else { return }
+        exporting = true
+        Task {
+            defer { exporting = false }
+            let result = await DiagnosticBundleExporter.presentSavePanelAsync(
+                appName: "modaTodo", center: diagnostics.center, extraSectionsProvider: diagnosticSections
+            )
+            if case .failure(let error) = result { NSAlert(error: error).runModal() }
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard workspace.updateBlocker != nil else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = tr("有未保存的待办，仍要退出吗？", "Quit with unsaved tasks?")
+        alert.informativeText = tr("退出会丢弃草稿和未保存的编辑。", "Quitting will discard your draft and unsaved edits.")
+        alert.addButton(withTitle: tr("继续编辑", "Keep Editing"))
+        alert.addButton(withTitle: tr("丢弃并退出", "Discard and Quit")).hasDestructiveAction = true
+        guard alert.runModal() != .alertSecondButtonReturn else { return .terminateNow }
+        showMain()
+        if workspace.editing == nil { focusInput() }
+        return .terminateCancel
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        hotKeys.stop()
+        diagnostics.finish()
     }
 
     func updateStatus() {
@@ -150,9 +229,11 @@ final class Controller: NSObject, NSApplicationDelegate {
         strip.dismiss()
         WindowActivationCoordinator.shared.register(window)
         window.makeKeyAndOrderFront(nil)
+        diagnostics.show(.main, window: window)
     }
 
     @objc private func togglePanel() {
+        diagnostics.center.info(category: "menu", event: panel.isVisible ? "dismiss" : "capture")
         if panel.isVisible { panel.dismiss() } else { showPanel() }
     }
 
@@ -172,6 +253,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         DispatchQueue.main.async {
             self.panel.show()
+            self.diagnostics.show(.capture, window: self.panel)
             self.focusInput()
         }
     }
@@ -185,6 +267,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         panel.dismiss()
         window.close()
         strip.show(makeKey: false)
+        diagnostics.show(.strip, window: strip)
     }
 
     func hideStrip() { strip.dismiss() }
@@ -193,6 +276,12 @@ final class Controller: NSObject, NSApplicationDelegate {
         panel.dismiss()
         settings.title = tr("设置", "Settings")
         settings.present()
+        diagnostics.show(.settings, window: settings)
+    }
+
+    func showUpdates() {
+        workspace.settingsPage = .updates
+        showSettings()
     }
 
     weak var mainInput: NSTextView?

@@ -1,21 +1,73 @@
 name: macOS
+
 on:
-  pull_request:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [released]
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MODA_MAC_RUNNER || 'xcode-27' }}
-    timeout-minutes: 15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.0.app/Contents/Developer
+  ci:
+    if: github.ref_type != 'tag' && github.event_name != 'release'
+    permissions:
+      actions: read
+      contents: read
+    uses: ModaInnovation/.github/.github/workflows/macos-ci.yml@3007776386777de278ef464d6ec704589088439d
+    with:
+      runs_on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) && vars.MODA_MAC_RUNNER || 'xcode-27' }}
+      developer_dir: /Applications/Xcode_27.3.0.app/Contents/Developer
+      build_mode: swiftpm
+      test_command: swift test --disable-automatic-resolution
+      extra_resources: modaTodo-menu.svg
+      expected_feed_url: https://modainnovation.com/modatodo/releases/latest/download/appcast.xml
+      infra_ref: 3007776386777de278ef464d6ec704589088439d
+
+  # Enforce release-version.sh's numeric limits before granting write permissions.
+  validate-tag:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted && github.repository_id == '1518074105'
+    runs-on: ubuntu-latest
+    permissions: {}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - run: swift test --disable-automatic-resolution
-      - run: ./build.sh
+      - run: |
+          part='(0|[1-9][0-9]{0,3})'
+          [[ "$GITHUB_REF_NAME" =~ ^v$part\.$part\.$part$ ]]
+
+  release:
+    needs: validate-tag
+    permissions:
+      actions: write
+      contents: write
+    uses: ModaInnovation/.github/.github/workflows/macos-release.yml@3007776386777de278ef464d6ec704589088439d
+    with:
+      runs_on: ${{ vars.MODA_MAC_RUNNER || 'xcode-27' }}
+      developer_dir: /Applications/Xcode_27.3.0.app/Contents/Developer
+      build_mode: swiftpm
+      test_command: swift test --disable-automatic-resolution
+      extra_resources: modaTodo-menu.svg
+      release_environment: macos-release
+      require_signing_cert_sha256: true
+      require_r2_upload: true
+      r2_app_slug: modatodo
+      release_notes: |-
+        ${{ github.ref_name == 'v0.1.0' && 'Capture tasks from the menu bar, paste a list, and schedule tasks with Chinese dates and times. Keep the current task in a floating strip and undo changes to your list.
+
+        从菜单栏快速记录待办，粘贴多行清单，用中文日期和时间安排日程。可在桌面浮条查看当前待办，也可撤销清单更改。' || '' }}
+      infra_ref: 3007776386777de278ef464d6ec704589088439d
+    secrets: inherit
+
+  verify-downloads:
+    needs: release
+    if: ${{ !cancelled() && github.repository_id == '1518074105' && (needs.release.result == 'success' || github.event_name == 'release') }}
+    permissions:
+      contents: read
+    uses: ModaInnovation/.github/.github/workflows/macos-verify-distribution.yml@3007776386777de278ef464d6ec704589088439d
+    with:
+      extra_download_urls: https://modainnovation.com/modatodo/download
+      r2_app_slug: modatodo
+      infra_ref: 3007776386777de278ef464d6ec704589088439d

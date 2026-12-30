@@ -1,5 +1,6 @@
 import ModaAppCore
 import ModaDesign
+import ModaUpdate
 import SwiftUI
 
 struct Planner: View {
@@ -32,6 +33,10 @@ struct Planner: View {
                     Divider()
                     VStack(spacing: 12) {
                         header
+                        ModaUpdateBanner(onAction: {
+                            app.showUpdates()
+                            UpdateCenter.shared.install()
+                        })
                         Composer(app: app, compact: false)
                         tasks
                         Divider()

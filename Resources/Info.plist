@@ -15,5 +15,14 @@
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>SUAllowsAutomaticUpdates</key><false/>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUEnableSystemProfiling</key><false/>
+    <key>SUFeedURL</key><string>https://modainnovation.com/modatodo/releases/latest/download/appcast.xml</string>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>86400</integer>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SUPublicEDKey</key><string>xYFZDOILquX5ZHPGI6hw8Lqtp+h5/gWewstya1lUeR0=</string>
 </dict>
 </plist>

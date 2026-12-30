@@ -1,44 +1,121 @@
+import AppKit
 import ModaAppCore
 import ModaDesign
+import ModaDiagnostics
 import ModaHotKey
+import ModaUpdate
 import SwiftUI
+
+enum SettingsPage: CaseIterable {
+    case general, shortcuts, updates
+
+    var title: String {
+        switch self {
+        case .general: tr("通用", "General")
+        case .shortcuts: tr("快捷键", "Shortcuts")
+        case .updates: tr("更新", "Updates")
+        }
+    }
+}
+
+enum TodoProduct {
+    private static let bundleID = "com.modainnovation.modatodo"
+    static let app = ModaEcosystemCatalog.currentProduct(bundleID: bundleID) ?? ModaEcosystemProduct(
+        productID: "moda.todo", slug: "modatodo", bundleID: bundleID,
+        displayName: "modaTodo", brandPrefix: "moda", productSuffix: "Todo",
+        summaryEN: "Capture to-dos and keep one in view",
+        summaryZH: "从菜单栏记录待办，用桌面浮条查看当前任务",
+        symbolName: "checkmark.circle",
+        iconURL: URL(string: "https://modainnovation.com/modatodo/icon.png"),
+        websiteURL: URL(string: "https://modainnovation.com/modatodo")
+    )
+    static let repository = URL(string: "https://github.com/ModaInnovation/modatodo")!
+
+    static var downloads: URL {
+        URL(string: tr("https://modainnovation.com/downloads/modatodo/zh",
+                       "https://modainnovation.com/downloads/modatodo"))!
+    }
+
+    // ModaKit 0.8.0 刷新后从签名目录重新推导当前应用。离线且目录尚未收录时补足官网来源。
+    static func attributed(_ url: URL) -> URL {
+        guard url.scheme == "https", url.host == "modainnovation.com",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              var items = parts.queryItems, items.contains(where: { $0.name == "slot" }),
+              !items.contains(where: { $0.name == "from" }) else { return url }
+        items.insert(URLQueryItem(name: "from", value: app.slug), at: 0)
+        parts.queryItems = items
+        return parts.url ?? url
+    }
+
+    @MainActor static func ecosystem() -> ModaEcosystemStore {
+        ModaEcosystemStore(
+            bundleID: app.bundleID,
+            initialSnapshot: ModaEcosystemSnapshot(currentSlug: app.slug),
+            openURL: { NSWorkspace.shared.open(attributed($0)) }
+        )
+    }
+}
 
 struct Preferences: View {
     let app: Controller
-    @State private var shortcuts = false
+    @ObservedObject private var updates = UpdateCenter.shared
     @AppStorage("countOnly") private var countOnly = false
 
     var body: some View {
-        let general = tr("通用", "General")
-        let keys = tr("快捷键", "Shortcuts")
+        @Bindable var state = app.workspace
         ModaSettingsContainer(
-            productSuffix: "Todo",
-            items: [.init(id: false, title: general, symbol: "gearshape"),
-                    .init(id: true, title: keys, symbol: "keyboard")],
-            selection: $shortcuts, pageTitle: shortcuts ? keys : general, showsMoreApps: false
+            productSuffix: TodoProduct.app.productSuffix,
+            items: [
+                .init(id: .general, title: SettingsPage.general.title, symbol: "gearshape"),
+                .init(id: .shortcuts, title: SettingsPage.shortcuts.title, symbol: "keyboard"),
+                .init(id: .updates, title: SettingsPage.updates.title, symbol: "arrow.triangle.2.circlepath",
+                      group: .system, hasBadge: updates.hasPendingUpdate)
+            ],
+            selection: $state.settingsPage, pageTitle: state.settingsPage.title,
+            allowsRemoteCatalog: updates.automatic, ecosystemStore: app.ecosystem
         ) {
-            ModaSettingsCard {
-                if shortcuts {
+            switch state.settingsPage {
+            case .general:
+                general
+            case .shortcuts:
+                ModaSettingsCard {
                     ModaHotKeyRow(action: .capture, center: app.hotKeys)
                     key(tr("保存待办", "Save task"), "↩")
                     key(tr("新起一行", "New line"), "⇧ ↩")
                     key(tr("先做这件事", "Do first"), "⌘ ↩")
                     key(tr("搜索全部", "Search all"), "⌘ F")
                     key(tr("收起面板", "Dismiss"), "Esc")
-                } else {
-                    ModaAppearanceRow()
-                    ModaSettingsDivider()
-                    ModaLanguageRow()
-                    ModaSettingsDivider()
-                    let label = tr("菜单栏只显示剩余数量", "Only show today’s count in the menu bar")
-                    ModaSettingRow(label) {
-                        Toggle(label, isOn: $countOnly).labelsHidden().toggleStyle(.switch)
-                            .onChange(of: countOnly) { app.updateStatus() }
-                    }
                 }
+            case .updates:
+                ModaUpdateView(
+                    productSuffix: TodoProduct.app.productSuffix,
+                    repositoryURL: TodoProduct.repository,
+                    releasesURL: TodoProduct.repository.appending(path: "releases"),
+                    downloadsURL: TodoProduct.downloads,
+                    center: updates, ecosystemStore: app.ecosystem
+                )
             }
         }
+        .appLocale()
         .modaAppearance()
+    }
+
+    @ViewBuilder private var general: some View {
+        ModaSettingsCard {
+            ModaAppearanceRow()
+            ModaSettingsDivider()
+            ModaLanguageRow()
+            ModaSettingsDivider()
+            let label = tr("菜单栏只显示剩余数量", "Only show today’s count in the menu bar")
+            ModaSettingRow(label) {
+                Toggle(label, isOn: $countOnly).labelsHidden().toggleStyle(.switch)
+                    .onChange(of: countOnly) { app.updateStatus() }
+            }
+        }
+        ModaDiagnosticsSection(
+            config: TodoDiagnostics.feedback, center: app.diagnostics.center,
+            extraSectionsProvider: app.diagnosticSections
+        )
     }
 
     @ViewBuilder private func key(_ title: String, _ shortcut: String) -> some View {

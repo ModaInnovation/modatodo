@@ -1,18 +1,29 @@
 # modaTodo
 
-原生 macOS 待办应用。主窗口、菜单栏面板和可拖动的桌面浮条共用本机清单，无需登录。需要 macOS 15 或更高版本。
+modaTodo is a native task list for Apple silicon Macs running macOS 15 or later. The main window, menu bar panel and floating strip share one local list. Press ⌥⌘N to capture a task, Return to save or Shift-Return to add another line.
 
-## 构建与试用
+## Build and run
 
-使用与 CI 相同的 Xcode 27.3 并选用其命令行工具。首次构建需要联网获取锁定的 ModaKit 依赖。
+Select Xcode 27.3 for the command line. The first build downloads ModaKit 0.8.0, Sparkle 2.11.0 and the pinned Moda macOS build scripts. Run the signing setup once to create a local build identity.
 
 ```sh
 swift test --disable-automatic-resolution
+./setup-signing.sh
 ./build.sh
 open .build/modaTodo.app
 ```
 
-脚本为本机架构构建 Release 包，生成多尺寸应用图标，使用 ad hoc 签名并校验。可将生成的 `.app` 拷贝到本地其他目录。任务文件位于 `~/Library/Application Support/com.modainnovation.modatodo/tasks.json`。
+The Release build produces a signed arm64 app and DMG in `.build/`. Set `MODA_OUTPUT_DIR` to change the destination. Use the same `MODA_SIGNING_DIR` for setup and builds if overriding the local keychain directory. CI uses `./build.sh --unsigned` to stage the app before the shared signing step embeds Sparkle.
+
+Settings → Updates controls daily checks. Save or clear drafts and finish editing before installing an update. Export a local diagnostic archive from Help or Settings → General → Diagnostics & Feedback. Reports contain operation results, timings and window state. Task text, project names, searches, clipboard contents and file paths stay out of reports.
+
+## 构建与试用
+
+modaTodo 是 Apple 芯片 Mac 上的原生待办应用，需要 macOS 15 或更高版本。主窗口、菜单栏面板和可拖动的桌面浮条共用本机清单，无需登录。
+
+选用 Xcode 27.3 的命令行工具，按上方命令测试和构建。首次构建需要联网，并运行一次 `./setup-signing.sh` 创建本机签名身份。`./build.sh` 在 `.build/` 生成签名应用和 DMG。任务文件位于 `~/Library/Application Support/com.modainnovation.modatodo/tasks.json`。
+
+在「设置 → 更新」管理每日检测。安装更新前，请添加或清空草稿并完成编辑。在「帮助」或「设置 → 通用 → 诊断与反馈」中可导出本地诊断包。报告包含操作结果、耗时和窗口状态，排除待办正文、项目名、搜索、剪贴板内容及文件路径。
 
 ## 日常操作
 

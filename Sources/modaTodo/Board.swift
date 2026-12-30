@@ -75,21 +75,28 @@ struct Todo: Identifiable, Codable, Equatable {
 @MainActor @Observable
 final class Board {
     private let file: URL
+    private let diagnostics: TodoDiagnostics?
     private(set) var items: [Todo] = [] { didSet { onChange?() } }
     private(set) var today: Date { didSet { onChange?() } }
     private(set) var previous: [Todo]?
     var error: String?
     @ObservationIgnored var onChange: (() -> Void)?
 
-    init(file: URL, now: Date = .now) throws {
+    init(file: URL, now: Date = .now, diagnostics: TodoDiagnostics? = nil) throws {
         self.file = file
+        self.diagnostics = diagnostics
         today = Calendar.current.startOfDay(for: now)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let start = DispatchTime.now()
         do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             items = try JSONDecoder().decode([Todo].self, from: Data(contentsOf: file))
         } catch CocoaError.fileReadNoSuchFile {
             items = []
+        } catch {
+            diagnostics?.persistence(.load, since: start, error: error)
+            throw error
         }
+        diagnostics?.persistence(.load, since: start)
     }
 
     func refresh(_ now: Date = .now) {
@@ -106,27 +113,30 @@ final class Board {
     var current: Todo? { items.first { $0.section(on: today) == .today } }
 
     @discardableResult
-    private func save(_ updated: [Todo], undoing: Bool = false) -> Bool {
+    private func save(_ updated: [Todo], operation: TodoDiagnostics.Operation) -> Bool {
+        let start = DispatchTime.now()
         do {
             try JSONEncoder().encode(updated).write(to: file, options: .atomic)
-            previous = undoing ? nil : items
+            diagnostics?.persistence(operation, since: start)
+            previous = operation == .undo ? nil : items
             items = updated
             error = nil
             return true
         } catch {
+            diagnostics?.persistence(operation, since: start, error: error)
             self.error = tr("保存失败，变更未生效。", "Could not save changes. ") + error.localizedDescription
             return false
         }
     }
 
     func undo() {
-        if let previous { save(previous, undoing: true) }
+        if let previous { save(previous, operation: .undo) }
     }
 
     @discardableResult
     func add(_ entries: [Todo], first: Bool) -> Bool {
         guard let item = entries.first else { return false }
-        return first && entries.count == 1 ? start(item) : save(items + entries)
+        return first && entries.count == 1 ? start(item) : save(items + entries, operation: .add)
     }
 
     @discardableResult
@@ -141,13 +151,13 @@ final class Board {
             promoted.timed = false
         }
         promoted.interrupted = active.first?.id
-        return save([promoted] + active + rest.filter { $0.section(on: today) != .today })
+        return save([promoted] + active + rest.filter { $0.section(on: today) != .today }, operation: .start)
     }
 
     func move(_ item: Todo, to lane: Lane) {
         var moved = item
         moved.move(to: lane, on: today)
-        save(items.filter { $0.id != item.id } + [moved])
+        save(items.filter { $0.id != item.id } + [moved], operation: .move)
     }
 
     func toggle(_ item: Todo) {
@@ -157,11 +167,11 @@ final class Board {
         changed.interrupted = nil
         var rest = items.filter { $0.id != item.id }
         rest.insert(changed, at: changed.completed ? 0 : rest.count)
-        save(rest)
+        save(rest, operation: .toggle)
     }
 
     func delete(_ item: Todo) {
-        save(items.filter { $0.id != item.id })
+        save(items.filter { $0.id != item.id }, operation: .delete)
     }
 
     func edit(_ original: Todo, to changed: Todo) -> Bool {
@@ -171,6 +181,6 @@ final class Board {
         }
         var updated = items
         updated[index] = changed
-        return save(updated)
+        return save(updated, operation: .edit)
     }
 }
