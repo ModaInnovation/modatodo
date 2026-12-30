@@ -203,14 +203,21 @@ final class Controller: NSObject, NSApplicationDelegate {
         target?.window?.makeFirstResponder(target)
     }
 
+    static func undoListIfNeeded(_ board: Board, editing field: NSTextView?) -> Bool {
+        // 全选删除后输入框虽然为空，⌘Z 仍应交给 AppKit 恢复草稿。
+        if let field, !field.string.isEmpty || field.undoManager?.canUndo == true { return false }
+        guard board.previous != nil else { return false }
+        board.undo()
+        return true
+    }
+
     private func handle(_ event: NSEvent) -> Bool {
         guard event.window === window || event.window === panel, window.attachedSheet == nil else { return false }
         let field = event.window?.firstResponder as? NSTextView
         guard field?.hasMarkedText() != true else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
-        if flags == .command && event.keyCode == 6 && field?.string.isEmpty != false && board.previous != nil {
-            board.undo()
-            return true
+        if flags == .command && event.keyCode == 6 {
+            return Self.undoListIfNeeded(board, editing: field)
         }
         if flags == .command && event.keyCode == 3 {
             showMain()

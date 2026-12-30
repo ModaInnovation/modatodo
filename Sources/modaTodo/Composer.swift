@@ -103,7 +103,7 @@ struct Composer: View {
     }
 }
 
-private struct CaptureField: NSViewRepresentable {
+struct CaptureField: NSViewRepresentable {
     let app: Controller
     let compact: Bool
     @Binding var text: String
@@ -122,7 +122,6 @@ private struct CaptureField: NSViewRepresentable {
         field.textContainer?.widthTracksTextView = true
         field.autoresizingMask = .width
         field.isVerticallyResizable = true
-        field.allowsUndo = true
         field.changed = { text = $0 }
         field.submit = submit
         scroll.documentView = field
@@ -133,15 +132,30 @@ private struct CaptureField: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let field = scroll.documentView as? InputView else { return }
         field.setAccessibilityLabel(tr("添加待办", "Add task"))
-        guard !field.hasMarkedText(), field.string != text else { return }
-        field.string = text
-        field.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
-        field.undoManager?.removeAllActions(withTarget: field)
+        field.syncDraft(text)
     }
 
-    private final class InputView: NSTextView {
+    final class InputView: NSTextView, NSTextViewDelegate {
+        private let draftUndo = UndoManager()
         var changed: ((String) -> Void)?
         var submit: ((Bool) -> Void)?
+
+        convenience init() {
+            self.init(frame: .zero)
+            allowsUndo = true
+            delegate = self
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? { draftUndo }
+
+        func syncDraft(_ text: String) {
+            guard !hasMarkedText(), string != text else { return }
+            // 提交成功或从另一入口同步时，清理本输入框的旧编辑记录。
+            breakUndoCoalescing()
+            string = text
+            setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+            draftUndo.removeAllActions()
+        }
 
         override func didChangeText() {
             super.didChangeText()

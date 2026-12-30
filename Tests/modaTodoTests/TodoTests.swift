@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import modaTodo
 
@@ -41,6 +41,45 @@ struct TodoTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appending(path: "tasks.json")
         try test(file, Board(file: file, now: today))
+    }
+
+    @Test func undoAfterClearingDraft() throws {
+        _ = NSApplication.shared
+        try withFile { file, board in
+            let field = CaptureField.InputView()
+            let window = NSWindow()
+            window.contentView = field
+            window.makeFirstResponder(field)
+            #expect(field.undoManager !== window.undoManager)
+            let saved = Capture(today: today).parse("甲\n乙\n丙")
+            try #require(board.add(saved, first: false))
+            field.syncDraft("新草稿")
+            field.selectAll(nil)
+            field.deleteBackward(nil)
+            #expect(field.string.isEmpty)
+            #expect(!Controller.undoListIfNeeded(board, editing: field))
+            #expect(field.tryToPerform(NSSelectorFromString("undo:"), with: nil))
+            #expect(field.string == "新草稿")
+            #expect(board.items == saved)
+            #expect(try Board(file: file).items == saved)
+        }
+    }
+
+    @Test func undoImmediatelyAfterSubmit() throws {
+        _ = NSApplication.shared
+        try withFile { file, board in
+            let field = CaptureField.InputView()
+            field.insertText("新待办", replacementRange: NSRange(location: 0, length: 0))
+            #expect(field.undoManager?.canUndo == true)
+            let existing = [Todo(title: "已保存")]
+            board.add(existing, first: false)
+            try #require(board.add([Todo(title: field.string)], first: false))
+            field.syncDraft("")
+            #expect(field.undoManager?.canUndo == false)
+            #expect(Controller.undoListIfNeeded(board, editing: field))
+            #expect(board.items == existing)
+            #expect(try Board(file: file).items == existing)
+        }
     }
 
     @Test func interruptionsAndRestart() throws {
