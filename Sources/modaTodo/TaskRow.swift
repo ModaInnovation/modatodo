@@ -15,7 +15,12 @@ extension Todo {
                 let format = Date.FormatStyle.dateTime.month().day().weekday().locale(ModaLocale.shared.locale)
                 labels.append(date.formatted(format))
             }
-            if timed { labels.append(date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))) }
+            if timed {
+                let calendar = Calendar.current
+                let hour = calendar.component(.hour, from: date)
+                let minute = calendar.component(.minute, from: date)
+                labels.append(String(format: "%02d:%02d", hour, minute))
+            }
         }
         return labels.joined(separator: " · ")
     }

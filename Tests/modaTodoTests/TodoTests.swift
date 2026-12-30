@@ -16,6 +16,7 @@ struct TodoTests {
         #expect(tasks.map(\.timed) == [true, false, true, false])
         #expect(tasks[0].date == today.addingDays(1).addingTimeInterval(15 * 3600))
         #expect(tasks[0].details(on: today).contains("15:00"))
+        #expect(tasks[2].details(on: today).contains("09:15"))
         #expect(tasks[2].date == today.addingDays(2).addingTimeInterval(9 * 3600 + 15 * 60))
     }
 
