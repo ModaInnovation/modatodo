@@ -4,7 +4,7 @@
 
 ## 构建与试用
 
-安装 Xcode 并选用其命令行工具。首次构建需要联网获取锁定的 ModaKit 依赖。
+使用与 CI 相同的 Xcode 27.3 并选用其命令行工具。首次构建需要联网获取锁定的 ModaKit 依赖。
 
 ```sh
 swift test --disable-automatic-resolution
