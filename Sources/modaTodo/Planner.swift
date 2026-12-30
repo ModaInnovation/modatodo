@@ -19,13 +19,9 @@ struct Planner: View {
         @Bindable var state = state
         Group {
             if compact {
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     header
-                    Picker(tr("清单", "List"), selection: Binding(get: { state.lane }, set: { state.select($0) })) {
-                        ForEach([Lane.today, .inbox, .later], id: \.self) { lane in
-                            Text("\(lane.label)  \(board.rows(lane).count)").tag(lane)
-                        }
-                    }.labelsHidden().pickerStyle(.segmented)
+                    CompactLists(app: app)
                     tasks
                     Composer(app: app, compact: true)
                     if board.previous != nil || board.error != nil { feedback }
@@ -250,5 +246,80 @@ struct Planner: View {
                     .buttonStyle(.plain)
             }
         }
+    }
+}
+
+private struct CompactLists: View {
+    let app: Controller
+    private var state: Workspace { app.workspace }
+    private let lanes: [Lane] = [.today, .inbox, .later]
+    @State private var hovered: Lane?
+    @Namespace private var selection
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let track = RoundedRectangle(cornerRadius: ModaRadius.card, style: .continuous)
+        HStack(spacing: 2) {
+            ForEach(lanes, id: \.self) { lane in
+                tab(lane, count: app.board.rows(lane).count)
+                    .matchedGeometryEffect(id: lane, in: selection)
+            }
+        }
+        .background {
+            RoundedRectangle(cornerRadius: ModaRadius.control, style: .continuous)
+                .fill(colorScheme == .dark ? ModaTheme.ink.opacity(0.12) : ModaTheme.card)
+                .shadow(color: .black.opacity(0.10), radius: 1, y: 1)
+                .matchedGeometryEffect(id: state.lane, in: selection, isSource: false)
+                .animation(ModaMotion.animation(reducedMotion: reduceMotion), value: state.lane)
+        }
+        .padding(3)
+        .background(ModaTheme.well, in: track)
+        .contentShape(.focusEffect, track)
+        .focusable()
+        .onKeyPress(.leftArrow) { move(by: -1) }
+        .onKeyPress(.rightArrow) { move(by: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tr("清单", "List"))
+    }
+
+    private func tab(_ lane: Lane, count: Int) -> some View {
+        let selected = state.lane == lane
+        let foreground = hovered == lane ? ModaTheme.ink : ModaTheme.quiet
+        return Button {
+            state.select(lane)
+            app.focusInput()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: lane.symbol).frame(width: 16)
+                Text(lane.label)
+                    .foregroundStyle(selected ? ModaTheme.selectedText : foreground)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(selected ? ModaTheme.accentText : ModaTheme.quiet)
+                }
+            }
+            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? ModaTheme.accentText : foreground)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { inside in
+            if inside { hovered = lane }
+            else if hovered == lane { hovered = nil }
+        }
+        .accessibilityLabel(lane.label)
+        .accessibilityValue("\(count)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func move(by offset: Int) -> KeyPress.Result {
+        guard let index = lanes.firstIndex(of: state.lane), lanes.indices.contains(index + offset) else { return .ignored }
+        state.select(lanes[index + offset])
+        return .handled
     }
 }
