@@ -19,10 +19,11 @@ enum SettingsPage: CaseIterable {
 }
 
 enum TodoProduct {
-    static let app = ModaEcosystemProduct(
-        productID: "moda.todo", slug: "modatodo", bundleID: "com.modainnovation.modatodo",
+    private static let bundleID = "com.modainnovation.modatodo"
+    static let app = ModaEcosystemCatalog.currentProduct(bundleID: bundleID) ?? ModaEcosystemProduct(
+        productID: "moda.todo", slug: "modatodo", bundleID: bundleID,
         displayName: "modaTodo", brandPrefix: "moda", productSuffix: "Todo",
-        summaryEN: "Capture tasks in the menu bar and keep the current task in view",
+        summaryEN: "Capture to-dos and keep one in view",
         summaryZH: "从菜单栏记录待办，用桌面浮条查看当前任务",
         symbolName: "checkmark.circle",
         iconURL: URL(string: "https://modainnovation.com/modatodo/icon.png"),
