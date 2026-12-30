@@ -2,6 +2,8 @@
 
 modaTodo is a native task list for Apple silicon Macs running macOS 15 or later. The main window, menu bar panel and floating strip share one local list. Press ⌥⌘N to capture a task, Return to save or Shift-Return to add another line.
 
+The modaTodo source code is licensed under the [Apache License 2.0](LICENSE).
+
 ## Build and run
 
 Select Xcode 27.3 for the command line. The first build downloads ModaKit 0.8.0, Sparkle 2.11.0 and the pinned Moda macOS build scripts. Run the signing setup once to create a local build identity.
@@ -20,6 +22,8 @@ Settings → Updates controls daily checks. Save or clear drafts and finish edit
 ## 构建与试用
 
 modaTodo 是 Apple 芯片 Mac 上的原生待办应用，需要 macOS 15 或更高版本。主窗口、菜单栏面板和可拖动的桌面浮条共用本机清单，无需登录。
+
+modaTodo 源代码采用 [Apache 许可证 2.0 版](LICENSE)。
 
 选用 Xcode 27.3 的命令行工具，按上方命令测试和构建。首次构建需要联网，并运行一次 `./setup-signing.sh` 创建本机签名身份。`./build.sh` 在 `.build/` 生成签名应用和 DMG。任务文件位于 `~/Library/Application Support/com.modainnovation.modatodo/tasks.json`。
 
