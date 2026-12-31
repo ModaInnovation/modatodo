@@ -103,6 +103,66 @@ struct TodoTests {
         }
     }
 
+    @Test func stripGroupsAndFiltersLeavePriorityAndPendingStateIntact() throws {
+        try withFile { _, board in
+            let entries = board.stripEntries("整理资料 #B\n下午三点出发 #A\n九点开会 #B\n买菜\n待确认 #A\n明天取件 #A")
+            let late = Todo(title: "回电", project: "B", lane: .waiting, date: today.addingDays(-1))
+            board.add(entries + [late], first: false)
+            try #require(board.togglePending(entries[4]))
+            let saved = board.items
+            let grouped = board.stripList(.init(layout: .byProject))
+            #expect(grouped.count == 6 && grouped.remaining == 5)
+            #expect(grouped.sections.map { $0.tasks.map(\.title) } ==
+                    [["出发"], ["整理资料", "开会", "回电"], ["买菜"], ["待确认"]])
+            let timed = board.stripList(.init(layout: .byTime))
+            #expect(timed.sections.map { $0.tasks.map(\.title) } ==
+                    [["回电"], ["开会", "出发"], ["整理资料", "买菜"], ["待确认"]])
+            let selected = board.stripList(.init(selectedProjects: ["A"]))
+            #expect(selected.sections.flatMap(\.tasks).map(\.title) == ["出发", "待确认"])
+            #expect(selected.remaining == 1)
+            let unassigned = board.stripList(.init(selectedProjects: [""]))
+            #expect(unassigned.sections.flatMap(\.tasks).map(\.title) == ["买菜"])
+            var mode = StripViewMode(layout: .byProject, selectedProjects: ["A", "B"])
+            let choices: Set<String> = ["A", "B", ""]
+            #expect(board.stripList(mode).count == 5)
+            mode.selectLayout(.byTime)
+            #expect(board.stripList(mode).count == 5)
+            mode.invert(available: choices)
+            #expect(mode.selectedProjects == [""])
+            #expect(board.stripList(mode).count == 1)
+            mode.invert(available: choices)
+            #expect(mode.selectedProjects == ["A", "B"])
+            mode.selectLayout(.all)
+            #expect(mode == .all)
+            mode.invert(available: choices)
+            #expect(board.stripList(mode).count == 0)
+            mode.invert(available: choices)
+            #expect(mode == .all)
+            #expect(board.stripList(.all).sections.flatMap(\.tasks) == board.todayList)
+            #expect(board.current == entries.first && board.items == saved)
+        }
+    }
+
+    @Test func stripModePersistsAndProjectCaptureFollowsSelection() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = Workspace(defaults: defaults)
+        #expect(state.stripMode == .all)
+        state.stripMode = .init(selectedProjects: ["差旅"])
+        let mode = Workspace(defaults: defaults).stripMode
+        #expect(mode.singleProject == "差旅")
+        try withFile { _, board in
+            #expect(board.createProject("差旅") == "差旅")
+            #expect(board.stripList(mode).count == 0)
+            let rows = board.stripEntries("报销\n买票 #个人\n明天核对", mode: mode)
+            #expect(rows.map(\.project) == ["差旅", "个人", "差旅"])
+            #expect(board.removeEmptyProject("差旅"))
+            #expect(mode.validated(projects: board.projects) == .all)
+            #expect(board.stripEntries("重新录入", mode: mode).first?.project == "")
+        }
+    }
+
     @Test func projectsSurviveEmptyListsAndRecognizeExistingTags() throws {
         try withFile { file, board in
             let legacy = Todo(title: "报销", project: "出差")

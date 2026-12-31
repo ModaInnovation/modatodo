@@ -165,8 +165,14 @@ final class Board {
         today = Calendar.current.startOfDay(for: now)
     }
 
-    func stripEntries(_ draft: String) -> [Todo] {
-        Capture(today: today, target: .today, projects: projects).parse(draft)
+    func stripEntries(_ draft: String, mode: StripViewMode = .all) -> [Todo] {
+        let names = projects
+        let project = mode.validated(projects: names).singleProject ?? ""
+        return Capture(today: today, target: .today, project: project, projects: names).parse(draft)
+    }
+
+    func stripList(_ mode: StripViewMode) -> StripList {
+        StripList(tasks: todayList, today: today, mode: mode.validated(projects: projects))
     }
 
     func rows(_ lane: Lane) -> [Todo] {
