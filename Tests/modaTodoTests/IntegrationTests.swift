@@ -116,4 +116,55 @@ struct IntegrationTests {
             #expect(exported.contains(field))
         }
     }
+
+    @Test func diagnosticArchiveExcludesRecurringTasksAndRules() async throws {
+        _ = NSApplication.shared
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let center = DiagnosticCenter(directoryURL: directory, appName: "modaTodo")
+        let diagnostics = TodoDiagnostics(center: center)
+        let markers = (0..<6).map { _ in UUID().uuidString.replacing("-", with: "") }
+        let file = directory.appending(path: markers[0]).appending(path: "tasks.json")
+        diagnostics.start()
+        let board = try Board(file: file, diagnostics: diagnostics)
+        let workspace = Workspace()
+        workspace.query = markers[5]
+        let items = [
+            Todo(title: markers[1], project: markers[2], lane: .upcoming, date: Date.now, timed: true, recurrence: .daily),
+            Todo(title: markers[3], project: markers[2], lane: .upcoming, date: Date.now, recurrence: .weekdays),
+            Todo(title: markers[4], project: markers[2], lane: .upcoming, date: Date.now, recurrence: Recurrence(kind: .weekly, interval: 2)),
+            Todo(title: "\(markers[1])m", project: markers[2], lane: .upcoming, date: Date.now, recurrence: Recurrence(kind: .monthly, interval: 3, anchorDay: 31)),
+        ]
+        try #require(board.add(items, first: false))
+        #expect(board.setRecurrence(items[0], to: Recurrence(kind: .daily, interval: 4)))
+        let updatedFirst = try #require(board.items.first { $0.id == items[0].id })
+        try #require(board.togglePending(updatedFirst))
+        let pending = try #require(board.todayList.first { $0.id == items[0].id })
+        board.toggle(pending)
+        board.undo()
+        try FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        #expect(!board.add([items[0]], first: false))
+        diagnostics.finish()
+        let archive = directory.appending(path: "recurring-report.zip")
+        let sections = diagnostics.sections(taskCount: board.items.count, shortcutActive: true)
+        try await DiagnosticBundleExporter.exportArchiveAsync(
+            center: center, extraSectionsProvider: { sections }, to: archive
+        )
+        let unzip = Process()
+        unzip.executableURL = URL(filePath: "/usr/bin/unzip")
+        unzip.arguments = ["-p", archive.path]
+        let output = Pipe()
+        unzip.standardOutput = output
+        try unzip.run()
+        let exported = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        unzip.waitUntilExit()
+        #expect(unzip.terminationStatus == 0)
+        let leakedMarkers = markers.contains(where: { exported.contains($0) }) || exported.contains(directory.path)
+        let leakedRules = ["recurrence", "anchorDay", "daily", "weekdays", "weekly", "monthly"]
+            .contains(where: { exported.localizedCaseInsensitiveContains($0) })
+        #expect(!leakedMarkers)
+        #expect(!leakedRules)
+        #expect(exported.contains("operation"))
+        #expect(exported.contains("taskCount"))
+    }
 }

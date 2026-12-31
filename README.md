@@ -1,6 +1,6 @@
 # modaTodo
 
-modaTodo is a native task list for Apple silicon Macs running macOS 15 or later. The main window, menu bar panel and floating strip share one local list. Press ⌥⌘N to capture a task, Return to save or Shift-Return to add another line.
+modaTodo is a native task list for Apple silicon Macs running macOS 15 or later. The main window, menu bar panel and floating strip share one local list. Press ⌥⌘N to capture a task, Return to save or Shift-Return to add another line. Tasks support local recurring schedules (daily, weekdays, weekly, monthly with month-end clamping, and custom intervals) stored directly in `tasks.json`.
 
 The modaTodo source code is licensed under the [Apache License 2.0](LICENSE).
 
@@ -37,3 +37,4 @@ modaTodo 源代码采用 [Apache 许可证 2.0 版](LICENSE)。
 - 浮条顶部可直接切换「全部」「按项目」「按时间」。点「项目」可多选、全选或反选，点「全部」恢复完整清单。浮条会记住选择。只看一个项目时，新待办默认归入该项目。
 - 点「项目」旁的加号创建项目。选中项目后，新待办自动归入该项目。也可以输入「明天下午三点回电话 #客户」预览排期和项目，点待办标题可修改安排或移出项目。
 - 在「等回复」设置跟进日期，到期后任务也会出现在「今天」。⌘F 搜索所有清单，撤销可恢复上一步更改。
+- 支持纯本地重复任务（每天、工作日、每周、每月及自定义间隔），规则直接保存在 `tasks.json` 中。可在编辑窗口、右键菜单或输入栏设置重复，也支持「每天下午三点复盘」「every weekday 09:00 Standup」等快捷输入；月末日期在短月会自动落在月底，完成当前项后仅生成下一次待办。

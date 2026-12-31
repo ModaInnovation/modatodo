@@ -49,9 +49,30 @@ struct Todo: Identifiable, Codable, Equatable {
     var interrupted: UUID?
     // 旧清单没有这个字段。留在原位置，取消勾选时即可恢复原顺序。
     var pendingArchive: Bool?
+    var recurrence: Recurrence?
 
     var isPendingArchive: Bool { pendingArchive == true && !completed }
     var isOpen: Bool { !completed && !isPendingArchive }
+
+    func nextOccurrence(on today: Date, calendar: Calendar = .current) -> Todo? {
+        guard var rule = recurrence?.normalized else { return nil }
+        if rule.kind == .monthly && rule.anchorDay == nil {
+            rule.anchorDay = calendar.component(.day, from: date ?? calendar.startOfDay(for: today))
+        }
+        let hasTime = timed && date != nil
+        let nextDate = rule.nextDate(after: date, today: today, timed: hasTime, calendar: calendar)
+        return Todo(
+            title: title,
+            project: project,
+            lane: lane == .waiting ? .waiting : .upcoming,
+            date: nextDate,
+            timed: hasTime,
+            completed: false,
+            interrupted: nil,
+            pendingArchive: nil,
+            recurrence: rule
+        )
+    }
 
     func section(on today: Date) -> Lane {
         if completed { return .done }
@@ -250,8 +271,26 @@ final class Board {
         changed.completed.toggle()
         changed.interrupted = nil
         var rest = items.filter { $0.id != item.id }
+        let spawned = changed.completed ? item.nextOccurrence(on: today) : nil
+        if spawned != nil { changed.recurrence = nil }
         rest.insert(changed, at: changed.completed ? 0 : rest.count)
+        if let spawned { rest.append(spawned) }
         save(rest, operation: .toggle)
+    }
+
+    @discardableResult
+    func setRecurrence(_ item: Todo, to recurrence: Recurrence?) -> Bool {
+        var changed = item
+        if var rule = recurrence?.normalized {
+            if changed.date == nil { changed.move(to: .today, on: today) }
+            if rule.kind == .monthly && rule.anchorDay == nil {
+                rule.anchorDay = Calendar.current.component(.day, from: changed.date ?? today)
+            }
+            changed.recurrence = rule
+        } else {
+            changed.recurrence = nil
+        }
+        return edit(item, to: changed)
     }
 
     func delete(_ item: Todo) {
@@ -263,8 +302,15 @@ final class Board {
             error = tr("待办已变更，请重新打开。", "This task has changed. Reopen it to edit.")
             return false
         }
+        var updatedItem = changed
+        if var rule = updatedItem.recurrence?.normalized {
+            if rule.kind == .monthly && rule.anchorDay == nil {
+                rule.anchorDay = Calendar.current.component(.day, from: updatedItem.date ?? today)
+            }
+            updatedItem.recurrence = rule
+        }
         var updated = items
-        updated[index] = changed
+        updated[index] = updatedItem
         return save(updated, operation: .edit)
     }
 }
