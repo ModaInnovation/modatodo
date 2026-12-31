@@ -26,6 +26,36 @@ extension Todo {
     }
 }
 
+struct TaskMetadataLine: View {
+    let detail: String
+    let recurrence: Recurrence?
+    var color: Color = ModaTheme.quiet
+    var recurrenceColor: Color = ModaTheme.accentText
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let recurrence {
+                HStack(spacing: 2) {
+                    Image(systemName: "repeat")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(recurrence.shortLabel)
+                }
+                .foregroundStyle(recurrenceColor)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(recurrence.accessibilityLabel)
+            }
+            if recurrence != nil && !detail.isEmpty {
+                Text("·").foregroundStyle(color)
+            }
+            if !detail.isEmpty {
+                Text(detail).foregroundStyle(color)
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+    }
+}
+
 struct PendingTaskRow: View {
     let board: Board
     let item: Todo
@@ -41,10 +71,22 @@ struct PendingTaskRow: View {
             .help(tr("取消勾选", "Uncheck"))
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).strikethrough().help(item.title)
-                if !item.project.isEmpty { Text("#\(item.project)").font(.caption) }
+                if !item.project.isEmpty || item.recurrence != nil {
+                    TaskMetadataLine(
+                        detail: item.project.isEmpty ? "" : "#\(item.project)",
+                        recurrence: item.recurrence,
+                        color: ModaTheme.quiet,
+                        recurrenceColor: ModaTheme.quiet
+                    )
+                }
             }
             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-            IconAction(title: tr("归档到已完成", "Archive to Completed"), symbol: "archivebox") {
+            IconAction(
+                title: item.recurrence != nil
+                    ? tr("归档并生成下一次", "Archive and schedule next")
+                    : tr("归档到已完成", "Archive to Completed"),
+                symbol: "archivebox"
+            ) {
                 board.toggle(item)
             }
         }
@@ -75,8 +117,14 @@ struct TaskRow: View {
                         .strikethrough(item.completed).lineLimit(compact ? 2 : 4)
                         .foregroundStyle(item.completed ? ModaTheme.quiet : ModaTheme.ink)
                     let detail = item.details(on: board.today)
-                    if !detail.isEmpty {
-                        Text(detail).font(.caption).lineLimit(1).foregroundStyle(detailColor)
+                    let shownRecurrence = item.completed ? nil : item.recurrence
+                    if !detail.isEmpty || shownRecurrence != nil {
+                        TaskMetadataLine(
+                            detail: detail,
+                            recurrence: shownRecurrence,
+                            color: detailColor,
+                            recurrenceColor: isOverdue ? ModaTheme.danger : ModaTheme.accentText
+                        )
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.help(item.title)
@@ -95,6 +143,15 @@ struct TaskRow: View {
                     ForEach([Lane.today, .upcoming, .waiting, .later, .inbox], id: \.self) { lane in
                         let label = lane == .waiting ? tr("等回复，明天跟进", "Follow up tomorrow") : lane.destination
                         Button(label, systemImage: lane.symbol) { board.move(item, to: lane) }
+                    }
+                    Menu(tr("重复", "Repeat"), systemImage: "repeat") {
+                        Button(tr("不重复", "None")) { board.setRecurrence(item, to: nil) }
+                        Divider()
+                        ForEach(Recurrence.Kind.allCases, id: \.self) { kind in
+                            Button(kind.label) {
+                                board.setRecurrence(item, to: Recurrence(kind: kind))
+                            }
+                        }
                     }
                     Divider()
                 } else {
@@ -117,8 +174,12 @@ struct TaskRow: View {
         .onHover { hover = $0 }
     }
 
+    private var isOverdue: Bool {
+        !item.completed && (item.date ?? board.today) < board.today
+    }
+
     private var detailColor: Color {
-        if !item.completed && (item.date ?? board.today) < board.today { return ModaTheme.danger }
+        if isOverdue { return ModaTheme.danger }
         return today && item.isUrgent(on: board.today) ? ModaTheme.accentText : ModaTheme.quiet
     }
 

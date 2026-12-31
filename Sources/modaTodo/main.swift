@@ -30,6 +30,7 @@ final class Workspace {
     var project = ""
     var query = ""
     var draft = ""
+    var draftRecurrence: Recurrence?
     var target: Lane = .today
     var stripDraft = ""
     var creatingProject = false

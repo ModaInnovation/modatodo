@@ -10,7 +10,7 @@ struct Composer: View {
 
     private var entries: [Todo] {
         Capture(today: board.today, target: state.target, project: state.query.isEmpty ? state.project : "",
-                literal: state.literal, projects: board.projects).parse(state.draft)
+                literal: state.literal, projects: board.projects, recurrence: state.draftRecurrence).parse(state.draft)
     }
 
     private func canStart(_ rows: [Todo]) -> Bool {
@@ -24,6 +24,7 @@ struct Composer: View {
         let sections = rows.map { $0.section(on: board.today) }
         let destination = sections.contains(.inbox) ? .inbox : item.section(on: board.today)
         state.draft = ""
+        state.draftRecurrence = nil
         state.batch = false
         state.literal = false
         if promote || !state.query.isEmpty || state.project.isEmpty || !rows.allSatisfy({ $0.project == state.project }) {
@@ -51,6 +52,31 @@ struct Composer: View {
                             .foregroundStyle(ModaTheme.textTertiary).allowsHitTesting(false)
                     }
                 }
+                Menu {
+                    Picker(tr("重复", "Repeat"), selection: repeatKind) {
+                        Text(tr("不重复", "None")).tag(Recurrence.Kind?.none)
+                        ForEach(Recurrence.Kind.allCases, id: \.self) { kind in
+                            Text(kind.label).tag(Recurrence.Kind?.some(kind))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    .toggleStyle(.automatic)
+                } label: {
+                    Image(systemName: "repeat")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(state.draftRecurrence != nil ? ModaTheme.accentText : ModaTheme.quiet)
+                        .frame(width: 24, height: 24)
+                        .background(state.draftRecurrence != nil ? ModaTheme.selectedFill : .clear,
+                                    in: RoundedRectangle(cornerRadius: ModaRadius.control, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(state.draftRecurrence?.accessibilityLabel ?? tr("设置重复", "Set repeat"))
+                .accessibilityLabel(tr("重复", "Repeat"))
+                .accessibilityValue(state.draftRecurrence?.shortLabel ?? tr("不重复", "None"))
                 ModaMenuPicker(tr("默认去向", "Default list"), selection: $state.target,
                                options: [.today, .upcoming, .inbox, .waiting, .later], label: { $0.destination })
                 if canStart(rows) {
@@ -66,10 +92,19 @@ struct Composer: View {
                 }
                 .buttonStyle(ActionStyle(prominent: true, size: .small)).disabled(rows.isEmpty)
             }
-            if let row = rows.first, expanded || row.title != state.draft || state.literal || !row.project.isEmpty {
-                HStack {
-                    Text(rows.count > 1 ? summary(rows) : preview(row))
-                        .foregroundStyle(ModaTheme.accentText).lineLimit(1)
+            if let row = rows.first, expanded || row.title != state.draft || state.literal || !row.project.isEmpty || row.recurrence != nil {
+                HStack(spacing: 6) {
+                    if rows.count > 1 {
+                        Text(summary(rows))
+                            .foregroundStyle(ModaTheme.accentText).lineLimit(1)
+                    } else {
+                        TaskMetadataLine(
+                            detail: preview(row),
+                            recurrence: row.recurrence,
+                            color: ModaTheme.accentText,
+                            recurrenceColor: ModaTheme.accentText
+                        )
+                    }
                     Spacer()
                     Button(state.literal ? tr("自动识别", "Parse text") : tr("保留原文", "Keep original")) {
                         state.literal.toggle()
@@ -85,6 +120,12 @@ struct Composer: View {
         .background(ModaTheme.card, in: RoundedRectangle(cornerRadius: 11))
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(ModaTheme.line))
         .onChange(of: state.draft) { if state.draft.isEmpty { state.literal = false } }
+    }
+
+    private var repeatKind: Binding<Recurrence.Kind?> {
+        Binding(get: { state.draftRecurrence?.kind }, set: { kind in
+            state.draftRecurrence = kind.map { Recurrence(kind: $0) }
+        })
     }
 
     private func preview(_ item: Todo) -> String {

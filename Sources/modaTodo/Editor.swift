@@ -15,6 +15,7 @@ struct Editor: View {
         guard !title.isEmpty else { return }
         item.title = title
         if !item.timed, let date = item.date { item.date = Calendar.current.startOfDay(for: date) }
+        item.recurrence = item.recurrence?.normalized
         if board.edit(original, to: item) { dismiss() }
     }
 
@@ -23,7 +24,29 @@ struct Editor: View {
             if item.lane == .waiting { return .waiting }
             guard let date = item.date else { return item.lane }
             return Calendar.current.isDate(date, inSameDayAs: board.today) ? .today : .upcoming
-        }, set: { item.move(to: $0, on: board.today) })
+        }, set: { target in
+            item.move(to: target, on: board.today)
+            if item.recurrence?.kind == .monthly, let date = item.date {
+                item.recurrence?.anchorDay = Calendar.current.component(.day, from: date)
+            }
+        })
+    }
+
+    private var repeatKind: Binding<Recurrence.Kind?> {
+        Binding(get: { item.recurrence?.kind }, set: { kind in
+            guard let kind else {
+                item.recurrence = nil
+                return
+            }
+            if item.date == nil { item.move(to: .today, on: board.today) }
+            let existing = item.recurrence
+            let keepInterval = existing != nil && existing?.kind != .weekdays && kind != .weekdays
+            let interval = keepInterval ? (existing?.interval ?? 1) : 1
+            let anchor = kind == .monthly
+                ? Calendar.current.component(.day, from: item.date ?? board.today)
+                : nil
+            item.recurrence = Recurrence(kind: kind, interval: interval, anchorDay: anchor)
+        })
     }
 
     var body: some View {
@@ -47,7 +70,13 @@ struct Editor: View {
                     }
                 }
                 if item.date != nil {
-                    let date = Binding(get: { item.date ?? board.today }, set: { item.date = $0 })
+                    let date = Binding(get: { item.date ?? board.today }, set: { newDate in
+                        let oldDate = item.date ?? board.today
+                        item.date = newDate
+                        if item.recurrence?.kind == .monthly && !Calendar.current.isDate(oldDate, inSameDayAs: newDate) {
+                            item.recurrence?.anchorDay = Calendar.current.component(.day, from: newDate)
+                        }
+                    })
                     let label = item.lane == .waiting ? tr("跟进日期", "Follow-up date") : tr("计划日期", "Date")
                     Divider()
                     row(label, "calendar.badge.clock") {
@@ -64,10 +93,41 @@ struct Editor: View {
                         Toggle(time, isOn: $item.timed).labelsHidden().toggleStyle(.modaSwitch)
                     }
                 }
+                Divider()
+                row(tr("重复", "Repeat"), "repeat") {
+                    ModaMenuPicker(tr("重复", "Repeat"), selection: repeatKind,
+                                   options: [nil, .daily, .weekdays, .weekly, .monthly]) {
+                        $0?.label ?? tr("不重复", "None")
+                    }
+                }
+                if let rule = item.recurrence, rule.kind != .weekdays {
+                    Divider()
+                    row(tr("间隔", "Interval"), "number") {
+                        HStack(spacing: 4) {
+                            IconAction(title: tr("减少间隔", "Decrease interval"), symbol: "minus") {
+                                item.recurrence = Recurrence(kind: rule.kind, interval: rule.interval - 1, anchorDay: rule.anchorDay)
+                            }
+                            .disabled(rule.interval <= 1)
+                            .opacity(rule.interval <= 1 ? 0.4 : 1)
+                            Text(rule.intervalLabel)
+                                .font(ModaTypography.body)
+                                .monospacedDigit()
+                                .frame(minWidth: 96, alignment: .center)
+                            IconAction(title: tr("增加间隔", "Increase interval"), symbol: "plus") {
+                                item.recurrence = Recurrence(kind: rule.kind, interval: rule.interval + 1, anchorDay: rule.anchorDay)
+                            }
+                            .disabled(rule.interval >= Recurrence.maxInterval)
+                            .opacity(rule.interval >= Recurrence.maxInterval ? 0.4 : 1)
+                        }
+                    }
+                }
             }
             .padding(.horizontal, 12)
             .background(ModaTheme.card, in: RoundedRectangle(cornerRadius: ModaRadius.card))
             .overlay(RoundedRectangle(cornerRadius: ModaRadius.card).strokeBorder(ModaTheme.line))
+            if let hint = item.recurrence?.monthEndHint {
+                Text(hint).font(ModaTypography.caption).foregroundStyle(ModaTheme.quiet)
+            }
             if let error = board.error { Text(error).foregroundStyle(ModaTheme.danger) }
             HStack {
                 Spacer()

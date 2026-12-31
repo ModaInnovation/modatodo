@@ -124,9 +124,14 @@ struct TodayStrip: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title).font(current ? ModaTypography.rowTitle : ModaTypography.body)
                     let details = item.details(on: board.today, showProject: mode.layout != .byProject && mode.singleProject == nil)
-                    if !details.isEmpty {
-                        Text(details).font(.caption)
-                            .foregroundStyle((item.date ?? board.today) < board.today ? ModaTheme.danger : ModaTheme.quiet)
+                    if !details.isEmpty || item.recurrence != nil {
+                        let overdue = (item.date ?? board.today) < board.today
+                        TaskMetadataLine(
+                            detail: details,
+                            recurrence: item.recurrence,
+                            color: overdue ? ModaTheme.danger : ModaTheme.quiet,
+                            recurrenceColor: overdue ? ModaTheme.danger : ModaTheme.accentText
+                        )
                     }
                 }
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -157,6 +162,14 @@ struct TodayStrip: View {
                     Text(tr("添加 \(entries.count) 件", "Add \(entries.count)"))
                 } else if let item = entries.first, item.section(on: board.today) == .upcoming {
                     Text(item.details(on: board.today)).lineLimit(1).frame(maxWidth: 128)
+                } else if let item = entries.first, let rule = item.recurrence {
+                    HStack(spacing: 3) {
+                        Image(systemName: "repeat").font(.system(size: 10, weight: .semibold))
+                        Text(rule.shortLabel)
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(rule.accessibilityLabel)
                 } else {
                     Label(tr("添加待办", "Add task"), systemImage: "return").labelStyle(.iconOnly)
                 }
@@ -172,7 +185,9 @@ struct TodayStrip: View {
         if let addedElsewhere, let item = board.items.first(where: { $0.id == addedElsewhere.id }),
            item.isOpen && !isVisibleToday(item) {
             let detail = item.details(on: board.today)
-            return tr("已添加", "Added") + " · " + (detail.isEmpty ? StripViewMode.projectTitle(item.project) : detail)
+            let parts = [item.recurrence?.shortLabel, detail.isEmpty ? nil : detail].compactMap { $0 }
+            let summary = parts.isEmpty ? StripViewMode.projectTitle(item.project) : parts.joined(separator: " · ")
+            return tr("已添加", "Added") + " · " + summary
         }
         if let name = mode.singleProject, !name.isEmpty {
             return tr("添加到「\(name)」…", "Add to \(name)…")
