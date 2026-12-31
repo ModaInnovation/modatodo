@@ -5,6 +5,7 @@ struct Capture {
     var target: Lane = .inbox
     var project = ""
     var literal = false
+    var projects: [String] = []
 
     func parse(_ text: String) -> [Todo] {
         let lines = text.split(whereSeparator: \.isNewline)
@@ -21,12 +22,13 @@ struct Capture {
                 let title = item.title.replacingCharacters(in: tag.range, with: " ").trimmingCharacters(in: .whitespaces)
                 if !title.isEmpty {
                     item.title = title
-                    item.project = String(tag.1)
+                    let name = String(tag.1)
+                    item.project = projects.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? name
                 }
             }
             if let plan = schedule(item.title) {
                 item.title = plan.title
-                item.lane = .upcoming
+                item.lane = target == .waiting ? .waiting : .upcoming
                 item.date = plan.date
                 item.timed = plan.timed
             }

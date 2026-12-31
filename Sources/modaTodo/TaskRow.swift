@@ -26,6 +26,29 @@ extension Todo {
     }
 }
 
+struct PendingTaskRow: View {
+    let board: Board
+    let item: Todo
+    let restore: () -> Void
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Button(action: restore) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).frame(width: 24, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(tr("恢复", "Restore") + " " + item.title)
+            .help(tr("取消勾选", "Uncheck"))
+            Text(item.title).strikethrough().lineLimit(1).help(item.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(tr("归档", "Archive"), systemImage: "archivebox") { board.toggle(item) }
+                .buttonStyle(ActionStyle(size: .small))
+                .help(tr("移入已完成", "Move to Completed"))
+        }
+        .buttonStyle(.plain).font(ModaTypography.body).foregroundStyle(ModaTheme.quiet)
+    }
+}
+
 struct TaskRow: View {
     let app: Controller
     let item: Todo
@@ -43,7 +66,7 @@ struct TaskRow: View {
                    systemImage: item.completed ? "checkmark.circle.fill" : "circle") {
                 board.toggle(item)
             }.labelStyle(.iconOnly).font(.system(size: 18)).foregroundStyle(accent).frame(width: 28)
-            Button(action: { today && !active ? start() : edit() }) {
+            Button(action: edit) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(.system(size: compact ? 13 : 14, weight: active ? .semibold : .regular))
                         .strikethrough(item.completed).lineLimit(compact ? 2 : 4)
@@ -55,7 +78,7 @@ struct TaskRow: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.help(item.title)
             if active {
-                Text("●  " + tr("正在做", "Now")).foregroundStyle(ModaTheme.accentText)
+                Label(tr("正在做", "Now"), systemImage: "play.fill").foregroundStyle(ModaTheme.accentText)
             } else if today {
                 if hover { Button(tr("先做", "Do first"), action: start).foregroundStyle(ModaTheme.accentText) }
                 else if current?.interrupted == item.id { Text(tr("接着做", "Resume")).foregroundStyle(.secondary) }
@@ -109,52 +132,5 @@ struct TaskRow: View {
     private func edit() {
         app.showMain()
         app.workspace.editing = item
-    }
-}
-
-struct CurrentStrip: View {
-    let app: Controller
-
-    var body: some View {
-        let current = app.board.current
-        HStack(spacing: 9) {
-            Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                .frame(width: 22, height: 42).overlay { StripGrip() }
-            if let current {
-                Button(tr("完成待办", "Complete task"), systemImage: "circle") { app.board.toggle(current) }
-                    .labelStyle(.iconOnly).font(.system(size: 18)).foregroundStyle(ModaTheme.accentText)
-            }
-            Button(action: app.showMain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(current == nil ? Lane.today.label : tr("正在做", "Now"))
-                        .font(.caption).foregroundStyle(ModaTheme.accentText)
-                    Text(current?.title ?? tr("添加待办", "Add task")).lineLimit(1)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Button(tr("打开清单", "Open list"), systemImage: "list.bullet", action: app.showMain).labelStyle(.iconOnly)
-            Button(tr("收起浮条", "Hide strip"), systemImage: "xmark", action: app.hideStrip).labelStyle(.iconOnly)
-        }
-        .buttonStyle(.plain).foregroundStyle(ModaTheme.ink).padding(.horizontal, 13)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ModaTheme.canvas.opacity(0.7)).modaAppearance()
-    }
-}
-
-private struct StripGrip: NSViewRepresentable {
-    func makeNSView(context: Context) -> Handle { Handle() }
-    func updateNSView(_ view: Handle, context: Context) {}
-
-    final class Handle: NSView {
-        private var offset = CGPoint.zero
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { offset = event.locationInWindow }
-
-        override func mouseDragged(with event: NSEvent) {
-            guard let window else { return }
-            let point = window.convertPoint(toScreen: event.locationInWindow)
-            guard let screen = ModaFloatingPanel.activeScreen(for: point) else { return }
-            let origin = CGPoint(x: point.x - offset.x, y: point.y - offset.y)
-            window.setFrameOrigin(ModaPanelPlacement.clamp(origin, size: window.frame.size, in: screen.visibleFrame).origin)
-        }
     }
 }

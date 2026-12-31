@@ -48,6 +48,14 @@ struct Planner: View {
                 .sheet(item: $state.editing) { item in
                     Editor(board: board, original: item, item: item)
                 }
+                .sheet(isPresented: $state.creatingProject, onDismiss: app.focusInput) {
+                    ProjectEditor(board: board) { name in state.select(.inbox, project: name) }
+                }
+                .onChange(of: board.projects) {
+                    if !state.project.isEmpty && !board.projects.contains(state.project) {
+                        state.select(state.lane)
+                    }
+                }
                 .alert(tr("删除待办？", "Delete task?"), isPresented: Binding(
                     get: { state.deleting != nil }, set: { if !$0 { state.deleting = nil } }
                 ), presenting: state.deleting) { item in
@@ -64,7 +72,7 @@ struct Planner: View {
 
     private var sidebar: some View {
         @Bindable var state = state
-        let projects = Dictionary(grouping: board.items.filter { !$0.project.isEmpty }, by: \.project)
+        let grouped = Dictionary(grouping: board.items, by: \.project)
         return VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 5) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 37, height: 37)
@@ -91,21 +99,21 @@ struct Planner: View {
                     HStack {
                         Text(tr("项目", "Projects")).fontWeight(.medium)
                         Spacer()
-                        Button(tr("添加项目待办", "Add a project task"), systemImage: "plus") {
-                            state.select(.inbox)
-                            state.draft += state.draft.isEmpty ? "#" : " #"
-                            app.focusInput()
-                        }.labelStyle(.iconOnly)
+                        IconAction(title: tr("新建项目", "New project"), symbol: "plus") { state.creatingProject = true }
                     }
                     .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 4)
-                    if projects.isEmpty {
-                        Text(tr("输入 #项目名 自动归类", "Use #project to group tasks"))
-                            .font(.caption).foregroundStyle(.secondary).padding(.leading, 10)
-                    }
-                    ForEach(projects.keys.sorted(), id: \.self) { project in
-                        let count = projects[project]?.filter { !$0.completed }.count ?? 0
-                        link(project, "number", count, query.isEmpty && state.project == project) {
-                            state.select(.today, project: project)
+                    ForEach(board.projects, id: \.self) { project in
+                        let count = grouped[project]?.filter(\.isOpen).count ?? 0
+                        link(project, "folder", count, query.isEmpty && state.project == project) {
+                            state.select(.inbox, project: project)
+                            app.focusInput()
+                        }
+                        .contextMenu {
+                            if grouped[project] == nil {
+                                Button(tr("删除空项目", "Delete empty project"), systemImage: "trash", role: .destructive) {
+                                    _ = board.removeEmptyProject(project)
+                                }
+                            }
                         }
                     }
                 }
@@ -146,7 +154,7 @@ struct Planner: View {
                 }
                 Spacer()
             }
-            Button(tr("桌面浮条", "Float task"), systemImage: "rectangle.on.rectangle", action: app.showStrip)
+            Button(tr("桌面浮条", "Today strip"), systemImage: "rectangle.on.rectangle", action: app.showStrip)
                 .padding(.horizontal, 8).frame(height: 27)
                 .background(ModaTheme.well, in: RoundedRectangle(cornerRadius: 7))
             Button(tr("设置", "Settings"), systemImage: "gearshape", action: app.showSettings)
@@ -160,33 +168,35 @@ struct Planner: View {
             visible = board.items.filter { "\($0.title) #\($0.project)".localizedCaseInsensitiveContains(query) }
         } else if !state.project.isEmpty {
             visible = board.items.filter { $0.project == state.project }
+        } else if state.lane == .today {
+            visible = board.todayList
         } else {
             visible = board.rows(state.lane)
         }
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                if visible.isEmpty {
-                    let message = filtering ? tr("没有匹配的待办", "No matching tasks") :
-                        tr("这里还没有待办", "No tasks here yet")
-                    ContentUnavailableView(message, systemImage: filtering ? "magnifyingglass" : state.lane.symbol)
-                        .padding(.top, compact ? 10 : 58)
-                } else if filtering {
-                    ForEach(Lane.allCases, id: \.self) { lane in
-                        let group = visible.filter { $0.section(on: board.today) == lane }
-                        if !group.isEmpty {
-                            groupTitle(lane.label)
-                            rows(group)
+        return Group {
+            if visible.isEmpty {
+                emptyState
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        if filtering {
+                            ForEach(Lane.allCases, id: \.self) { lane in
+                                let group = visible.filter { $0.section(on: board.today) == lane }
+                                if !group.isEmpty {
+                                    groupTitle(lane.label)
+                                    rows(group)
+                                }
+                            }
+                        } else if [.upcoming, .waiting].contains(state.lane) {
+                            rows(sorted(visible))
+                        } else {
+                            rows(visible)
                         }
                     }
-                } else if state.lane == .today {
-                    today(visible)
-                } else if [.upcoming, .waiting].contains(state.lane) {
-                    rows(sorted(visible))
-                } else {
-                    rows(visible)
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .id([state.lane.rawValue, state.project, query])
     }
 
@@ -194,25 +204,26 @@ struct Planner: View {
         items.sorted { ($0.date ?? .distantFuture) < ($1.date ?? .distantFuture) }
     }
 
-    @ViewBuilder private func today(_ items: [Todo]) -> some View {
-        let rest = items.dropFirst(3)
-        let urgent = rest.filter { $0.isUrgent(on: board.today) }
-        let others = rest.filter { !$0.isUrgent(on: board.today) }
-        if !compact {
-            groupTitle(items.count >= 3 ? tr("先做这三件", "First three") : tr("现在做", "Up next"))
+    private var emptyState: some View {
+        let symbol = !query.isEmpty ? "magnifyingglass" : state.project.isEmpty ? state.lane.symbol : "folder"
+        let message: String
+        if !query.isEmpty {
+            message = tr("没有匹配的待办", "No matching tasks")
+        } else if !state.project.isEmpty {
+            message = tr("项目里还没有待办", "No tasks in this project yet")
+        } else if state.lane == .today {
+            message = tr("今天暂无待办", "Nothing planned for today")
+        } else if state.lane == .done {
+            message = tr("还没有已完成的待办", "No completed tasks yet")
+        } else {
+            message = tr("这里还没有待办", "No tasks here yet")
         }
-        rows(Array(items.prefix(3)))
-        if !urgent.isEmpty {
-            groupTitle(tr("定时与跟进", "Timed & follow-ups"))
-            rows(sorted(urgent))
+        return VStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: compact ? 24 : 32, weight: .light))
+                .foregroundStyle(ModaTheme.textTertiary)
+            Text(message).font(ModaTypography.rowTitle).foregroundStyle(ModaTheme.quiet)
         }
-        if !others.isEmpty {
-            Button("\(tr("其他安排", "More today"))  \(others.count)",
-                   systemImage: state.expanded ? "chevron.down" : "chevron.right") {
-                state.expanded.toggle()
-            }.buttonStyle(.plain).foregroundStyle(.secondary).padding(8)
-            if state.expanded { rows(others) }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func groupTitle(_ label: String) -> some View {
@@ -222,7 +233,12 @@ struct Planner: View {
     private func rows(_ items: [Todo]) -> some View {
         let current = board.current
         return ForEach(items) { item in
-            TaskRow(app: app, item: item, current: current, compact: compact)
+            if item.isPendingArchive {
+                PendingTaskRow(board: board, item: item) { board.togglePending(item) }
+                    .padding(.horizontal, 8).frame(minHeight: 48)
+            } else {
+                TaskRow(app: app, item: item, current: current, compact: compact)
+            }
         }
     }
 

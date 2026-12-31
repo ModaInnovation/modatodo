@@ -6,7 +6,7 @@ import ModaUpdate
 @MainActor
 final class TodoDiagnostics {
     enum Surface: String { case main, capture, strip, settings }
-    enum Operation: String { case load, add, start, move, toggle, delete, edit, undo }
+    enum Operation: String { case load, add, start, move, toggle, delete, edit, undo, projects }
 
     static let feedback = FeedbackConfig(
         appName: TodoProduct.app.displayName,
@@ -81,7 +81,7 @@ final class TodoDiagnostics {
             id: "modatodo-state", title: tr("modaTodo 状态", "modaTodo state"),
             pairs: [
                 ("taskCount", String(taskCount)),
-                ("countOnly", String(UserDefaults.standard.bool(forKey: "countOnly"))),
+                ("menuDisplay", MenuDisplay.preference.rawValue),
                 ("shortcutActive", String(shortcutActive)),
                 ("windows", visible.map(\.rawValue).sorted().joined(separator: ","))
             ]

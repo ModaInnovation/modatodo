@@ -6,6 +6,36 @@ import ModaHotKey
 import ModaUpdate
 import SwiftUI
 
+enum MenuDisplay: String, CaseIterable {
+    case icon, count, task
+
+    static var preference: MenuDisplay {
+        let defaults = UserDefaults.standard
+        if let value = defaults.string(forKey: "menuDisplay"), let mode = MenuDisplay(rawValue: value) {
+            return mode
+        }
+        return defaults.bool(forKey: "countOnly") ? .count : .icon
+    }
+
+    var label: String {
+        switch self {
+        case .icon: tr("仅图标", "Icon only")
+        case .count: tr("剩余数量", "Remaining count")
+        case .task: tr("当前待办", "Current task")
+        }
+    }
+
+    func title(for tasks: [Todo]) -> String {
+        switch self {
+        case .icon: return ""
+        case .count: return " \(tasks.count)"
+        case .task:
+            guard let title = tasks.first?.title else { return "" }
+            return " " + String(title.prefix(16)) + (title.count > 16 ? "…" : "")
+        }
+    }
+}
+
 enum SettingsPage: CaseIterable {
     case general, shortcuts, updates
 
@@ -36,7 +66,7 @@ enum TodoProduct {
                        "https://modainnovation.com/downloads/modatodo"))!
     }
 
-    // ModaKit 0.8.0 刷新后从签名目录重新推导当前应用。离线且目录尚未收录时补足官网来源。
+    // 离线且目录尚未收录时补足官网来源。
     static func attributed(_ url: URL) -> URL {
         guard url.scheme == "https", url.host == "modainnovation.com",
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -59,7 +89,7 @@ enum TodoProduct {
 struct Preferences: View {
     let app: Controller
     @ObservedObject private var updates = UpdateCenter.shared
-    @AppStorage("countOnly") private var countOnly = false
+    @AppStorage("menuDisplay") private var menuDisplay = MenuDisplay.preference
 
     var body: some View {
         @Bindable var state = app.workspace
@@ -106,10 +136,10 @@ struct Preferences: View {
             ModaSettingsDivider()
             ModaLanguageRow()
             ModaSettingsDivider()
-            let label = tr("菜单栏只显示剩余数量", "Only show today’s count in the menu bar")
+            let label = tr("菜单栏显示", "Menu bar")
             ModaSettingRow(label) {
-                Toggle(label, isOn: $countOnly).labelsHidden().toggleStyle(.switch)
-                    .onChange(of: countOnly) { app.updateStatus() }
+                ModaMenuPicker(label, selection: $menuDisplay, options: MenuDisplay.allCases, label: { $0.label })
+                    .onChange(of: menuDisplay) { app.updateStatus() }
             }
         }
         ModaDiagnosticsSection(

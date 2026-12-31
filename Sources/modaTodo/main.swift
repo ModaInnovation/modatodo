@@ -18,10 +18,11 @@ final class Workspace {
     var project = ""
     var query = ""
     var draft = ""
-    var target: Lane = .inbox
+    var target: Lane = .today
+    var stripDraft = ""
+    var creatingProject = false
     var literal = false
     var batch = false
-    var expanded = false
     var editing: Todo?
     var deleting: Todo?
     var searchRequest = 0
@@ -30,6 +31,12 @@ final class Workspace {
     var updateBlocker: String? {
         if editing != nil {
             return tr("请先保存或取消正在编辑的待办。", "Save or cancel the task you’re editing first.")
+        }
+        if creatingProject {
+            return tr("请先完成或取消新建项目。", "Finish creating the project or cancel first.")
+        }
+        if !stripDraft.isEmpty {
+            return tr("请先提交或清空桌面浮条里的草稿。", "Save or clear the draft in the today strip first.")
         }
         if !draft.isEmpty {
             return tr("请先添加待办或清空快速记录。", "Add the task or clear your draft first.")
@@ -41,8 +48,7 @@ final class Workspace {
         self.lane = lane
         self.project = project
         query = ""
-        expanded = false
-        if draft.isEmpty { target = lane == .later ? .later : .inbox }
+        target = lane.captureTarget
     }
 }
 
@@ -80,10 +86,10 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
     private lazy var strip: ModaFloatingPanel = {
         let strip = ModaFloatingPanel(
-            contentSize: CGSize(width: 324, height: 54), allowsKeyFocus: false,
+            contentSize: CGSize(width: 352, height: TodayStrip.height(for: 0)),
             dismissOnResignKey: false, dismissOnOutsideClick: false
-        ) { CurrentStrip(app: self) }
-        strip.positionCentered(verticalOffset: 180)
+        ) { TodayStrip(app: self) }
+        strip.positionCentered(verticalOffset: 160)
         return strip
     }()
     private lazy var settings = ModaSettingsWindow(
@@ -127,14 +133,18 @@ final class Controller: NSObject, NSApplicationDelegate {
         if let button = status.button {
             let url = Bundle.main.url(forResource: "modaTodo-menu", withExtension: "svg")
             let icon = url.flatMap(NSImage.init(contentsOf:))
+                ?? NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: "modaTodo")
             icon?.size = NSSize(width: 18, height: 18)
             icon?.isTemplate = true
             button.image = icon
-            button.imagePosition = .imageLeading
+            button.setAccessibilityLabel("modaTodo")
             button.target = self
             button.action = #selector(togglePanel)
         }
-        board.onChange = { [weak self] in self?.updateStatus() }
+        board.onChange = { [weak self] in
+            self?.updateStatus()
+            if self?.strip.isVisible == true { self?.resizeStrip() }
+        }
         updateStatus()
         hotKeys.perform = { [weak self] _ in
             self?.diagnostics.center.info(category: "shortcut", event: "capture")
@@ -201,8 +211,14 @@ final class Controller: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: tr("继续编辑", "Keep Editing"))
         alert.addButton(withTitle: tr("丢弃并退出", "Discard and Quit")).hasDestructiveAction = true
         guard alert.runModal() != .alertSecondButtonReturn else { return .terminateNow }
+        if !workspace.stripDraft.isEmpty && window.attachedSheet == nil {
+            showStrip()
+            strip.makeKey()
+            strip.makeFirstResponder(stripInput)
+            return .terminateCancel
+        }
         showMain()
-        if workspace.editing == nil { focusInput() }
+        if window.attachedSheet == nil { focusInput() }
         return .terminateCancel
     }
 
@@ -212,11 +228,12 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     func updateStatus() {
-        let countOnly = UserDefaults.standard.bool(forKey: "countOnly")
-        let title = board.current?.title ?? "modaTodo"
-        let abbreviated = String(title.prefix(16)) + (title.count > 16 ? "…" : "")
-        status.button?.title = " " + (countOnly ? String(board.rows(.today).count) : abbreviated)
-        status.button?.toolTip = countOnly ? "modaTodo" : title
+        let tasks = board.rows(.today)
+        let display = MenuDisplay.preference
+        let title = display.title(for: tasks)
+        status.button?.title = title
+        status.button?.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        status.button?.toolTip = display == .count ? "modaTodo" : tasks.first?.title ?? "modaTodo"
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -243,7 +260,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard window.attachedSheet == nil else { showMain(); return }
         refresh()
         strip.dismiss()
-        if workspace.draft.isEmpty || ![.today, .inbox, .later].contains(workspace.lane) {
+        if workspace.draft.isEmpty || !workspace.project.isEmpty || ![.today, .inbox, .later].contains(workspace.lane) {
             workspace.select(.today)
         }
         if let anchor = status.button?.window, anchor.screen != nil {
@@ -266,8 +283,20 @@ final class Controller: NSObject, NSApplicationDelegate {
     func showStrip() {
         panel.dismiss()
         window.close()
+        refresh()
+        resizeStrip()
         strip.show(makeKey: false)
         diagnostics.show(.strip, window: strip)
+    }
+
+    private func resizeStrip() {
+        guard let screen = strip.screen ?? ModaFloatingPanel.activeScreen() else { return }
+        let old = strip.frame
+        let height = min(TodayStrip.height(for: board.todayList.count), screen.visibleFrame.height - 16)
+        let size = CGSize(width: old.width, height: height)
+        let origin = CGPoint(x: old.minX, y: old.maxY - height)
+        let frame = ModaPanelPlacement.clamp(origin, size: size, in: screen.visibleFrame)
+        if frame != old { strip.setFrame(frame, display: true) }
     }
 
     func hideStrip() { strip.dismiss() }
@@ -286,6 +315,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     weak var mainInput: NSTextView?
     weak var compactInput: NSTextView?
+    weak var stripInput: NSTextView?
 
     func focusInput() {
         let target = panel.isVisible ? compactInput : mainInput
@@ -301,12 +331,17 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard event.window === window || event.window === panel, window.attachedSheet == nil else { return false }
+        guard event.window === window || event.window === panel || event.window === strip,
+              window.attachedSheet == nil else { return false }
         let field = event.window?.firstResponder as? NSTextView
         guard field?.hasMarkedText() != true else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .shift, .option])
         if flags == .command && event.keyCode == 6 {
             return Self.undoListIfNeeded(board, editing: field)
+        }
+        if event.window === strip {
+            if flags.isEmpty && event.keyCode == 53 { hideStrip(); return true }
+            return false
         }
         if flags == .command && event.keyCode == 3 {
             showMain()

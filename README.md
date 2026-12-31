@@ -6,7 +6,7 @@ The modaTodo source code is licensed under the [Apache License 2.0](LICENSE).
 
 ## Build and run
 
-Select Xcode 27.3 for the command line. The first build downloads ModaKit 0.8.0, Sparkle 2.11.0 and the pinned Moda macOS build scripts. Run the signing setup once to create a local build identity.
+Select Xcode 27.3 for the command line. The first build downloads ModaKit 0.8.1, Sparkle 2.11.0 and the pinned Moda macOS build scripts. Run the signing setup once to create a local build identity.
 
 ```sh
 swift test --disable-automatic-resolution
@@ -32,6 +32,7 @@ modaTodo 源代码采用 [Apache 许可证 2.0 版](LICENSE)。
 ## 日常操作
 
 - 按 ⌥⌘N 呼出快速记录。每行一件，↩ 保存，⇧↩ 换行，Esc 收起。快捷键、语言、外观和菜单栏数量模式可在设置中调整。
-- 输入「明天下午三点回电话 #客户」可预览排期和项目。可选择「保留原文」，保存后通过行尾菜单编辑或改期。普通记录默认进收集箱。
-- 按 ⌘↩ 把单件任务排到最前。完成后继续上一件。今天优先显示前三件，余下的定时、跟进和逾期任务单独列出。
+- 在「今天」或桌面浮条直接输入，默认安排到今天。按 ⌘↩ 把单件任务排到最前。
+- 拖动浮条边框或标题栏可以移动浮条。浮条列出今天全部待办，勾选后置灰并排到末尾，再点一次恢复。点「归档」移入已完成。
+- 点「项目」旁的加号创建项目。选中项目后，新待办自动归入该项目。也可以输入「明天下午三点回电话 #客户」预览排期和项目，点待办标题可修改安排或移出项目。
 - 在「等回复」设置跟进日期，到期后任务也会出现在「今天」。⌘F 搜索所有清单，撤销可恢复上一步更改。
