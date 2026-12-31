@@ -28,6 +28,8 @@ enum Lane: String, CaseIterable, Codable {
     }
 
     var destination: String { self == .upcoming ? tr("明天", "Tomorrow") : label }
+
+    var captureTarget: Lane { self == .done ? .inbox : self }
 }
 
 extension Date {
@@ -45,9 +47,15 @@ struct Todo: Identifiable, Codable, Equatable {
     var timed = false
     var completed = false
     var interrupted: UUID?
+    // 旧清单没有这个字段。留在原位置，取消勾选时即可恢复原顺序。
+    var pendingArchive: Bool?
+
+    var isPendingArchive: Bool { pendingArchive == true && !completed }
+    var isOpen: Bool { !completed && !isPendingArchive }
 
     func section(on today: Date) -> Lane {
         if completed { return .done }
+        if isPendingArchive { return .today }
         guard let date else { return lane }
         if date < today.addingDays(1) { return .today }
         return lane == .waiting ? .waiting : .upcoming
@@ -76,6 +84,9 @@ struct Todo: Identifiable, Codable, Equatable {
 final class Board {
     private let file: URL
     private let diagnostics: TodoDiagnostics?
+    private var projectFile: URL { file.deletingLastPathComponent().appending(path: "projects.json") }
+    private var savedProjects: Set<String> = []
+    private var projectLoadFailed = false
     private(set) var items: [Todo] = [] { didSet { onChange?() } }
     private(set) var today: Date { didSet { onChange?() } }
     private(set) var previous: [Todo]?
@@ -97,20 +108,77 @@ final class Board {
             throw error
         }
         diagnostics?.persistence(.load, since: start)
+        do {
+            savedProjects = try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: projectFile))
+        } catch CocoaError.fileReadNoSuchFile {
+            // 旧版本的项目名直接保存在待办上。
+        } catch {
+            projectLoadFailed = true
+            self.error = tr("无法读取项目列表。", "Could not read projects.")
+            diagnostics?.persistence(.projects, since: start, error: error)
+        }
+    }
+
+    var projects: [String] {
+        savedProjects.union(items.lazy.map(\.project).filter { !$0.isEmpty })
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    static func projectName(_ input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.drop(while: { $0 == "#" || $0 == "＃" })).trimmingCharacters(in: .whitespaces)
+    }
+
+    func createProject(_ input: String) -> String? {
+        let trimmed = Self.projectName(input)
+        guard !trimmed.isEmpty else { return nil }
+        let name = projects.first { $0.caseInsensitiveCompare(trimmed) == .orderedSame } ?? trimmed
+        if savedProjects.contains(name) { return name }
+        return saveProjects(savedProjects.union([name])) ? name : nil
+    }
+
+    func removeEmptyProject(_ name: String) -> Bool {
+        guard savedProjects.contains(name), !items.contains(where: { $0.project == name }) else { return false }
+        return saveProjects(savedProjects.subtracting([name]))
+    }
+
+    private func saveProjects(_ names: Set<String>) -> Bool {
+        guard !projectLoadFailed else {
+            error = tr("无法读取项目列表。", "Could not read projects.")
+            return false
+        }
+        let start = DispatchTime.now()
+        do {
+            try JSONEncoder().encode(names.sorted()).write(to: projectFile, options: .atomic)
+            savedProjects = names
+            error = nil
+            diagnostics?.persistence(.projects, since: start)
+            return true
+        } catch {
+            self.error = tr("项目保存失败。", "Could not save projects.")
+            diagnostics?.persistence(.projects, since: start, error: error)
+            return false
+        }
     }
 
     func refresh(_ now: Date = .now) {
         today = Calendar.current.startOfDay(for: now)
     }
 
+    func stripEntries(_ draft: String) -> [Todo] {
+        Capture(today: today, target: .today, projects: projects).parse(draft)
+    }
+
     func rows(_ lane: Lane) -> [Todo] {
         items.filter { item in
+            if item.isPendingArchive { return false }
             if lane == .waiting { return !item.completed && item.lane == .waiting }
             return item.section(on: today) == lane
         }
     }
 
-    var current: Todo? { items.first { $0.section(on: today) == .today } }
+    var todayList: [Todo] { rows(.today) + items.filter(\.isPendingArchive) }
+    var current: Todo? { items.first { $0.isOpen && $0.section(on: today) == .today } }
 
     @discardableResult
     private func save(_ updated: [Todo], operation: TodoDiagnostics.Operation) -> Bool {
@@ -144,14 +212,15 @@ final class Board {
         var promoted = item
         let rest = items.filter { $0.id != item.id }
         // 让被打断的队列紧随新任务，跨日到期的记录也不会插进接续顺序。
-        let active = rest.filter { $0.section(on: today) == .today }
+        let active = rest.filter { $0.isOpen && $0.section(on: today) == .today }
         if item.section(on: today) != .today {
             promoted.move(to: .today, on: today)
             promoted.date = today
             promoted.timed = false
         }
         promoted.interrupted = active.first?.id
-        return save([promoted] + active + rest.filter { $0.section(on: today) != .today }, operation: .start)
+        let other = rest.filter { !$0.isOpen || $0.section(on: today) != .today }
+        return save([promoted] + active + other, operation: .start)
     }
 
     func move(_ item: Todo, to lane: Lane) {
@@ -160,9 +229,18 @@ final class Board {
         save(items.filter { $0.id != item.id } + [moved], operation: .move)
     }
 
+    @discardableResult
+    func togglePending(_ item: Todo) -> Bool {
+        guard item.section(on: today) == .today, let index = items.firstIndex(of: item) else { return false }
+        var updated = items
+        updated[index].pendingArchive = item.isPendingArchive ? nil : true
+        return save(updated, operation: .toggle)
+    }
+
     func toggle(_ item: Todo) {
         guard items.contains(item) else { return }
         var changed = item
+        changed.pendingArchive = nil
         changed.completed.toggle()
         changed.interrupted = nil
         var rest = items.filter { $0.id != item.id }

@@ -10,7 +10,7 @@ struct Composer: View {
 
     private var entries: [Todo] {
         Capture(today: board.today, target: state.target, project: state.query.isEmpty ? state.project : "",
-                literal: state.literal).parse(state.draft)
+                literal: state.literal, projects: board.projects).parse(state.draft)
     }
 
     private func canStart(_ rows: [Todo]) -> Bool {
@@ -29,7 +29,6 @@ struct Composer: View {
         if promote || !state.query.isEmpty || state.project.isEmpty || !rows.allSatisfy({ $0.project == state.project }) {
             state.select(promote ? .today : destination)
         }
-        state.expanded = !promote && rows.count == 1 && destination == .today
         if compact && ![.today, .inbox, .later].contains(state.lane) { app.showMain() }
         app.focusInput()
     }
@@ -41,21 +40,19 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 Image(systemName: "plus").foregroundStyle(ModaTheme.accentText)
-                CaptureField(app: app, compact: compact, text: $state.draft, submit: submit)
-                    .frame(height: expanded ? 94 : 23)
-                    .overlay(alignment: .leading) {
-                        if state.draft.isEmpty {
-                            Text(compact ? tr("随手记一件事…", "Add a task…") :
-                                    tr("随手记，或粘贴多行待办…", "Add a task or paste a list…"))
-                                .foregroundStyle(.tertiary).allowsHitTesting(false)
-                        }
-                    }
-                Picker(tr("默认去向", "Default list"), selection: $state.target) {
-                    ForEach([Lane.inbox, .today, .upcoming, .later], id: \.self) { lane in
-                        Text(lane.destination).tag(lane)
+                CaptureField(text: $state.draft, submit: submit) { field in
+                    if compact { app.compactInput = field } else { app.mainInput = field }
+                }
+                .frame(height: expanded ? 94 : 23)
+                .overlay(alignment: .leading) {
+                    if state.draft.isEmpty {
+                        Text(compact ? tr("随手记一件事…", "Add a task…") :
+                                tr("随手记，或粘贴多行待办…", "Add a task or paste a list…"))
+                            .foregroundStyle(ModaTheme.textTertiary).allowsHitTesting(false)
                     }
                 }
-                .labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
+                ModaMenuPicker(tr("默认去向", "Default list"), selection: $state.target,
+                               options: [.today, .upcoming, .inbox, .waiting, .later], label: { $0.destination })
                 if canStart(rows) {
                     Button(tr("先做", "Do first")) { submit(first: true) }
                         .foregroundStyle(ModaTheme.accentText).help(tr("先做这件（⌘ ↩）", "Do first (⌘ ↩)"))
@@ -67,7 +64,7 @@ struct Composer: View {
                         Label(tr("添加待办", "Add task"), systemImage: "return").labelStyle(.iconOnly)
                     }
                 }
-                .buttonStyle(.borderedProminent).disabled(rows.isEmpty)
+                .buttonStyle(ActionStyle(prominent: true, size: .small)).disabled(rows.isEmpty)
             }
             if let row = rows.first, expanded || row.title != state.draft || state.literal || !row.project.isEmpty {
                 HStack {
@@ -104,10 +101,9 @@ struct Composer: View {
 }
 
 struct CaptureField: NSViewRepresentable {
-    let app: Controller
-    let compact: Bool
     @Binding var text: String
     let submit: (Bool) -> Void
+    let register: (InputView) -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -125,12 +121,13 @@ struct CaptureField: NSViewRepresentable {
         field.changed = { text = $0 }
         field.submit = submit
         scroll.documentView = field
-        if compact { app.compactInput = field } else { app.mainInput = field }
+        register(field)
         return scroll
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let field = scroll.documentView as? InputView else { return }
+        field.submit = submit
         field.setAccessibilityLabel(tr("添加待办", "Add task"))
         field.syncDraft(text)
     }

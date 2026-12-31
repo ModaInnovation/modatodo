@@ -6,44 +6,127 @@ struct Editor: View {
     let board: Board
     let original: Todo
     @State var item: Todo
+    @State private var creatingProject = false
     @Environment(\.dismiss) private var dismiss
+
+    private var title: String { item.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func save() {
+        guard !title.isEmpty else { return }
+        item.title = title
+        if !item.timed, let date = item.date { item.date = Calendar.current.startOfDay(for: date) }
+        if board.edit(original, to: item) { dismiss() }
+    }
+
+    private var schedule: Binding<Lane> {
+        Binding(get: {
+            if item.lane == .waiting { return .waiting }
+            guard let date = item.date else { return item.lane }
+            return Calendar.current.isDate(date, inSameDayAs: board.today) ? .today : .upcoming
+        }, set: { item.move(to: $0, on: board.today) })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(tr("编辑待办", "Edit task")).font(.title3.bold())
-            TextField(tr("待办内容", "Task"), text: $item.title, axis: .vertical).lineLimit(1...4)
-            Form {
-                TextField(tr("项目", "Project"), text: $item.project)
-                Picker(tr("去向", "List"), selection: Binding(
-                    get: { item.lane == .today ? .upcoming : item.lane },
-                    set: { item.move(to: $0, on: board.today) }
-                )) {
-                    ForEach([Lane.inbox, .upcoming, .waiting, .later], id: \.self) { lane in
-                        Text(lane == .upcoming ? tr("按日期安排", "Scheduled") : lane.label).tag(lane)
+            Text(tr("编辑待办", "Edit task")).font(ModaTypography.pageTitle)
+            TextField(tr("待办内容", "Task"), text: $item.title, axis: .vertical)
+                .lineLimit(1...4).editorField().onSubmit(save)
+            VStack(spacing: 0) {
+                row(tr("项目", "Project"), "folder") {
+                    ModaMenuPicker(tr("项目", "Project"), selection: $item.project,
+                                   options: [""] + board.projects, maxLabelWidth: 175) {
+                        $0.isEmpty ? tr("无项目", "No project") : $0
                     }
-                }.pickerStyle(.segmented)
+                    IconAction(title: tr("新建项目", "New project"), symbol: "plus") { creatingProject = true }
+                }
+                Divider()
+                row(tr("安排", "Schedule"), "calendar") {
+                    ModaMenuPicker(tr("安排", "Schedule"), selection: schedule,
+                                   options: [.today, .upcoming, .inbox, .waiting, .later]) {
+                        $0 == .upcoming ? tr("指定日期", "Choose date") : $0.label
+                    }
+                }
                 if item.date != nil {
                     let date = Binding(get: { item.date ?? board.today }, set: { item.date = $0 })
-                    DatePicker(item.lane == .waiting ? tr("跟进日期", "Follow-up date") : tr("计划日期", "Date"),
-                               selection: date, displayedComponents: .date)
-                    Toggle(tr("指定时间", "Set time"), isOn: $item.timed)
-                    if item.timed {
-                        DatePicker(tr("时间", "Time"), selection: date, displayedComponents: .hourAndMinute)
+                    let label = item.lane == .waiting ? tr("跟进日期", "Follow-up date") : tr("计划日期", "Date")
+                    Divider()
+                    row(label, "calendar.badge.clock") {
+                        DatePicker(label, selection: date, displayedComponents: .date)
+                            .labelsHidden().datePickerStyle(.compact)
+                    }
+                    Divider()
+                    let time = tr("指定时间", "Set time")
+                    row(time, "clock") {
+                        if item.timed {
+                            DatePicker(time, selection: date, displayedComponents: .hourAndMinute)
+                                .labelsHidden().datePickerStyle(.compact)
+                        }
+                        Toggle(time, isOn: $item.timed).labelsHidden().toggleStyle(.modaSwitch)
                     }
                 }
             }
+            .padding(.horizontal, 12)
+            .background(ModaTheme.card, in: RoundedRectangle(cornerRadius: ModaRadius.card))
+            .overlay(RoundedRectangle(cornerRadius: ModaRadius.card).strokeBorder(ModaTheme.line))
             if let error = board.error { Text(error).foregroundStyle(ModaTheme.danger) }
             HStack {
                 Spacer()
-                Button(tr("取消", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(tr("保存", "Save")) {
-                    item.title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    item.project = item.project.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !item.timed, let date = item.date { item.date = Calendar.current.startOfDay(for: date) }
-                    if board.edit(original, to: item) { dismiss() }
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(tr("取消", "Cancel")) { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+                Button(tr("保存", "Save"), action: save)
+                    .buttonStyle(ActionStyle(prominent: true)).keyboardShortcut(.defaultAction).disabled(title.isEmpty)
             }
-        }.textFieldStyle(.roundedBorder).padding(22).frame(width: 410)
+        }
+        .padding(22).frame(width: 420).background(ModaTheme.canvas).foregroundStyle(ModaTheme.ink)
+        .sheet(isPresented: $creatingProject) {
+            ProjectEditor(board: board) { item.project = $0 }
+        }
+    }
+
+    private func row(_ title: String, _ symbol: String, @ViewBuilder controls: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(ModaTheme.quiet).frame(width: 16)
+            Text(title).font(ModaTypography.body)
+            Spacer()
+            controls()
+        }.frame(minHeight: 40)
+    }
+}
+
+struct ProjectEditor: View {
+    let board: Board
+    let select: (String) -> Void
+    @State private var name = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private func create() {
+        guard let project = board.createProject(name) else { return }
+        select(project)
+        dismiss()
+    }
+
+    var body: some View {
+        let trimmed = Board.projectName(name)
+        let existing = board.projects.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        VStack(alignment: .leading, spacing: 16) {
+            Text(tr("新建项目", "New project")).font(ModaTypography.pageTitle)
+            TextField(tr("项目名称", "Project name"), text: $name).editorField().onSubmit(create)
+            if let error = board.error { Text(error).foregroundStyle(ModaTheme.danger) }
+            HStack {
+                Spacer()
+                Button(tr("取消", "Cancel")) { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+                Button(existing ? tr("选择已有项目", "Use existing") : tr("创建", "Create"), action: create)
+                    .buttonStyle(ActionStyle(prominent: true)).keyboardShortcut(.defaultAction).disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(22).frame(width: 360).background(ModaTheme.canvas).foregroundStyle(ModaTheme.ink)
+    }
+}
+
+private extension View {
+    func editorField() -> some View {
+        textFieldStyle(.plain).font(.system(size: 14))
+            .padding(10)
+            .background(ModaTheme.card, in: RoundedRectangle(cornerRadius: ModaRadius.row))
+            .overlay(RoundedRectangle(cornerRadius: ModaRadius.row).strokeBorder(ModaTheme.selectedBorder))
     }
 }

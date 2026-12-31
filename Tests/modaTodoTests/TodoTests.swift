@@ -43,6 +43,124 @@ struct TodoTests {
         try test(file, Board(file: file, now: today))
     }
 
+    @Test func todayAndStripShareAllOpenTasks() throws {
+        try withFile { file, board in
+            let workspace = Workspace()
+            #expect(workspace.target == .today)
+            for lane in Lane.allCases {
+                workspace.select(lane)
+                #expect(workspace.target == (lane == .done ? .inbox : lane))
+            }
+            workspace.select(.inbox, project: "工作")
+            workspace.draft = "主窗口草稿"
+            workspace.stripDraft = "甲\n乙\n丙\n丁\n戊\n己\n庚\n明天再看"
+            let entries = board.stripEntries(workspace.stripDraft)
+            try #require(board.add(entries, first: false))
+            let due = Todo(title: "跟进", lane: .waiting, date: today.addingDays(-1))
+            board.add([due, Todo(title: "收集箱"), Todo(title: "完成", lane: .today, completed: true)], first: false)
+            #expect(board.rows(.today) == Array(entries.prefix(7)) + [due])
+            #expect(board.rows(.today).allSatisfy { $0.project.isEmpty })
+            #expect(board.rows(.upcoming).map(\.title) == ["再看"])
+            #expect(workspace.draft == "主窗口草稿")
+            #expect(TodayStrip.height(for: 4) > TodayStrip.height(for: 1))
+            #expect(TodayStrip.height(for: 8) == TodayStrip.height(for: 7))
+            board.toggle(entries[4])
+            #expect(!board.rows(.today).contains(entries[4]))
+            board.undo()
+            #expect(try Board(file: file, now: today).rows(.today) == board.rows(.today))
+            board.refresh(today.addingDays(1))
+            #expect(board.rows(.today).count == 9)
+        }
+    }
+
+    @Test func stripChecksStayVisibleUntilManualArchive() throws {
+        try withFile { file, board in
+            let tasks = board.stripEntries("报销 #差旅\n核对行程\n订车")
+            try #require(board.add(tasks, first: false))
+            try #require(board.togglePending(tasks[0]))
+            #expect(board.todayList.map(\.id) == [tasks[1].id, tasks[2].id, tasks[0].id])
+            #expect(board.rows(.today).count == 2 && board.rows(.done).isEmpty)
+            #expect(board.current == tasks[1])
+            #expect(!board.togglePending(tasks[0]))
+            let pending = try #require(board.todayList.last)
+            #expect(pending.isPendingArchive && pending.project == "差旅")
+            try #require(board.togglePending(pending))
+            #expect(board.todayList == tasks)
+            for task in tasks { try #require(board.togglePending(task)) }
+            #expect(board.current == nil && board.rows(.today).isEmpty)
+            let reopened = try Board(file: file, now: today.addingDays(1))
+            #expect(reopened.todayList.count == 3 && reopened.todayList.allSatisfy(\.isPendingArchive))
+            #expect(reopened.rows(.done).isEmpty)
+            try #require(reopened.add(reopened.stripEntries("先处理"), first: true))
+            #expect(reopened.todayList.count == 4 && reopened.current?.interrupted == nil)
+            reopened.toggle(pending)
+            #expect(!reopened.todayList.contains { $0.id == pending.id })
+            #expect(reopened.rows(.done).map(\.id) == [pending.id])
+            #expect(try Board(file: file).rows(.done).first?.isPendingArchive == false)
+            reopened.undo()
+            #expect(reopened.todayList.contains(pending))
+            #expect(reopened.rows(.done).isEmpty)
+        }
+    }
+
+    @Test func projectsSurviveEmptyListsAndRecognizeExistingTags() throws {
+        try withFile { file, board in
+            let legacy = Todo(title: "报销", project: "出差")
+            board.add([legacy], first: false)
+            let data = try Data(contentsOf: file)
+            #expect(board.createProject(" #  ") == nil)
+            #expect(board.createProject(" ＃Team ") == "Team")
+            #expect(board.createProject("team") == "Team")
+            #expect(try Data(contentsOf: file) == data)
+            let opened = try Board(file: file, now: today)
+            #expect(Set(opened.projects) == ["Team", "出差"])
+            let task = try #require(opened.stripEntries("提交日报 #team").first)
+            #expect(task.project == "Team")
+            opened.add([task], first: false)
+            #expect(!opened.removeEmptyProject("Team"))
+            var changed = task
+            changed.project = "出差"
+            #expect(opened.edit(task, to: changed))
+            #expect(try Board(file: file).projects.contains("Team"))
+            #expect(opened.removeEmptyProject("Team"))
+            #expect(try Board(file: file).projects == ["出差"])
+            #expect(opened.items == [legacy, changed])
+            #expect(opened.createProject("出差") == "出差")
+            opened.delete(legacy)
+            opened.delete(changed)
+            #expect(try Board(file: file).projects == ["出差"])
+        }
+    }
+
+    @Test func projectWriteFailureKeepsSelectionAndTasksAvailable() throws {
+        try withFile { file, board in
+            let task = Todo(title: "校对", project: "编辑")
+            board.add([task], first: false)
+            let projects = file.deletingLastPathComponent().appending(path: "projects.json")
+            try Data("broken".utf8).write(to: projects)
+            let opened = try Board(file: file)
+            #expect(opened.createProject("工作") == nil)
+            #expect(opened.error != nil)
+            #expect(opened.projects == ["编辑"])
+            #expect(opened.items == [task])
+            #expect(try Data(contentsOf: projects) == Data("broken".utf8))
+        }
+    }
+
+    @Test func menuTitleModesAndPendingDrafts() {
+        let tasks = [Todo(title: "报销")]
+        #expect(MenuDisplay.icon.title(for: tasks).isEmpty)
+        #expect(MenuDisplay.task.title(for: []).isEmpty)
+        #expect(MenuDisplay.task.title(for: tasks) == " 报销")
+        #expect(MenuDisplay.count.title(for: tasks) == " 1")
+        let workspace = Workspace()
+        workspace.stripDraft = "记一笔"
+        #expect(workspace.updateBlocker != nil)
+        workspace.stripDraft = ""
+        workspace.creatingProject = true
+        #expect(workspace.updateBlocker != nil)
+    }
+
     @Test func undoAfterClearingDraft() throws {
         _ = NSApplication.shared
         try withFile { file, board in
