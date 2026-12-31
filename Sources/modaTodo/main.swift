@@ -14,6 +14,18 @@ enum Shortcut: String, CaseIterable, HotKeyAction {
 
 @MainActor @Observable
 final class Workspace {
+    private let defaults: UserDefaults
+    var stripMode: StripViewMode {
+        didSet { defaults.set(try? JSONEncoder().encode(stripMode), forKey: "stripViewMode") }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        stripMode = defaults.data(forKey: "stripViewMode").flatMap {
+            try? JSONDecoder().decode(StripViewMode.self, from: $0)
+        } ?? .all
+    }
+
     var lane: Lane = .today
     var project = ""
     var query = ""
@@ -289,10 +301,11 @@ final class Controller: NSObject, NSApplicationDelegate {
         diagnostics.show(.strip, window: strip)
     }
 
-    private func resizeStrip() {
+    func resizeStrip() {
         guard let screen = strip.screen ?? ModaFloatingPanel.activeScreen() else { return }
         let old = strip.frame
-        let height = min(TodayStrip.height(for: board.todayList.count), screen.visibleFrame.height - 16)
+        let list = board.stripList(workspace.stripMode)
+        let height = min(TodayStrip.height(for: list.count, headings: list.headings), screen.visibleFrame.height - 16)
         let size = CGSize(width: old.width, height: height)
         let origin = CGPoint(x: old.minX, y: old.maxY - height)
         let frame = ModaPanelPlacement.clamp(origin, size: size, in: screen.visibleFrame)

@@ -3,8 +3,8 @@ import ModaDesign
 import SwiftUI
 
 extension Todo {
-    func details(on today: Date) -> String {
-        var labels = project.isEmpty ? [] : ["#\(project)"]
+    func details(on today: Date, showProject: Bool = true) -> String {
+        var labels = project.isEmpty || !showProject ? [] : ["#\(project)"]
         if let date, !completed {
             let future = section(on: today) != .today
             if date < today { labels.append(tr("已逾期", "Overdue")) }
@@ -39,11 +39,14 @@ struct PendingTaskRow: View {
             }
             .accessibilityLabel(tr("恢复", "Restore") + " " + item.title)
             .help(tr("取消勾选", "Uncheck"))
-            Text(item.title).strikethrough().lineLimit(1).help(item.title)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(tr("归档", "Archive"), systemImage: "archivebox") { board.toggle(item) }
-                .buttonStyle(ActionStyle(size: .small))
-                .help(tr("移入已完成", "Move to Completed"))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).strikethrough().help(item.title)
+                if !item.project.isEmpty { Text("#\(item.project)").font(.caption) }
+            }
+            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            IconAction(title: tr("归档到已完成", "Archive to Completed"), symbol: "archivebox") {
+                board.toggle(item)
+            }
         }
         .buttonStyle(.plain).font(ModaTypography.body).foregroundStyle(ModaTheme.quiet)
     }
